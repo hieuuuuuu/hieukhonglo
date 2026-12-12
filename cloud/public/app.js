@@ -169,6 +169,7 @@
   let examBankFilter = 'all';
   let examBankDocId = '';
   let examBankRevealed = {};
+  let examPrintCtx = null;
   let statRange = 'week';
   const openSubj = {};
   let timer = loadTimer();
@@ -1577,6 +1578,240 @@
     return q && Array.isArray(q.options) && q.options.length >= 2;
   }
 
+  function openExamPrintModal(ctx) {
+    if (!ctx || !Array.isArray(ctx.questions) || !ctx.questions.length) {
+      toast('Không có câu hỏi nào để in!');
+      return;
+    }
+    examPrintCtx = ctx;
+    const subjName = (SUBJ[ctx.sid] && SUBJ[ctx.sid].name) ? SUBJ[ctx.sid].name : (ctx.sid || 'Ôn thi');
+    openModal(
+      '<div class="row" style="margin-bottom:12px">' +
+        '<div><div class="kicker">Bản in A4 · Xuất file PDF sắc nét</div><h2 style="margin:2px 0 0;font-size:18px">🖨️ ' + esc(ctx.title || 'Đề thi') + '</h2></div>' +
+        '<span class="spacer"></span>' +
+        '<button type="button" class="btn sm" data-act="closeModal">Đóng</button>' +
+      '</div>' +
+      '<div class="small muted" style="margin-bottom:12px">Môn: <b>' + esc(subjName) + '</b> · Tổng cộng <b>' + ctx.questions.length + ' câu hỏi</b> (giữ nguyên toàn bộ công thức toán LaTeX &amp; code).</div>' +
+      '<div style="display:grid;gap:10px;margin-bottom:14px">' +
+        '<div>' +
+          '<label class="kicker" style="display:block;margin-bottom:5px">1. Kiểu bản in</label>' +
+          '<select id="examPrintModeIn">' +
+            '<option value="key_end" selected>📑 Đề thi trắng + Đáp án &amp; Lời giải ở trang cuối (Khuyên dùng)</option>' +
+            '<option value="blank">📄 Chỉ in Đề thi trắng (tự làm trên giấy, không kèm đáp án)</option>' +
+            '<option value="inline">📖 Bản ôn tập (hiện Đáp án &amp; Lời giải ngay dưới mỗi câu)</option>' +
+          '</select>' +
+        '</div>' +
+        '<div>' +
+          '<label class="kicker" style="display:block;margin-bottom:5px">2. Bố cục trang A4</label>' +
+          '<select id="examPrintColsIn">' +
+            '<option value="1" selected>1 cột rộng rãi (dễ nhìn công thức &amp; viết nháp)</option>' +
+            '<option value="2">2 cột gọn gàng (tiết kiệm giấy khi in nhiều câu)</option>' +
+          '</select>' +
+        '</div>' +
+        '<label class="row" style="gap:8px;cursor:pointer;font-size:13.5px">' +
+          '<input type="checkbox" id="examPrintHeaderIn" checked style="width:auto" />' +
+          '<span>Hiện khung Họ tên · MSSV · Điểm ở đầu tờ đề</span>' +
+        '</label>' +
+      '</div>' +
+      '<div class="small muted" style="background:var(--surface-2);padding:9px 11px;border-radius:10px;margin-bottom:14px;line-height:1.5">' +
+        '💡 <b>Mẹo lưu PDF:</b> Khi hộp thoại in hiện ra, ở mục <b>Đích (Destination)</b> chọn <b>Lưu dưới dạng PDF (Save as PDF)</b> là có ngay file PDF cực nét để mang đi in hoặc đọc trên iPad/điện thoại!' +
+      '</div>' +
+      '<div class="row wrap" style="gap:8px;justify-content:flex-end">' +
+        '<button type="button" class="btn sm" data-act="closeModal">Hủy</button>' +
+        '<button type="button" class="btn primary" data-act="examDoPrint">🖨️ Mở Bản In / Lưu PDF</button>' +
+      '</div>'
+    );
+  }
+
+  function buildExamPrintHtml(ctx, opts) {
+    opts = opts || {};
+    const mode = opts.mode || 'key_end'; // 'blank' | 'key_end' | 'inline'
+    const cols = opts.cols === 2 ? 2 : 1;
+    const showHeaderBox = opts.showHeaderBox !== false;
+    const subjName = (SUBJ[ctx.sid] && SUBJ[ctx.sid].name) ? SUBJ[ctx.sid].name : (ctx.sid || 'Ôn thi');
+    const title = ctx.title || ('Đề ôn tập ' + subjName);
+    const qs = ctx.questions || [];
+
+    const qBlocks = qs.map(function (q, idx) {
+      const isMcq = isMcqQuestion(q);
+      const correctIds = Array.isArray(q.correct_option_ids) ? q.correct_option_ids.map(String) : [];
+      let partsHtml = '';
+      if (Array.isArray(q.parts) && q.parts.length) {
+        partsHtml = '<div class="p-parts">' + q.parts.map(function (pt) {
+          return '<div class="p-part">' + md(typeof pt === 'string' ? pt : ((pt.label ? '**' + pt.label + '** ' : '') + (pt.text || pt.stem_md || ''))) + '</div>';
+        }).join('') + '</div>';
+      }
+      let optsHtml = '';
+      if (isMcq) {
+        optsHtml = '<div class="p-opts">' + q.options.map(function (o, oi) {
+          const oid = String(o.id != null ? o.id : (o.label || oi));
+          const label = o.label || String.fromCharCode(65 + oi);
+          const text = o.text_md || o.text || o.content || '';
+          const isRight = mode === 'inline' && correctIds.indexOf(oid) >= 0;
+          return '<div class="p-opt' + (isRight ? ' right' : '') + '">' +
+            '<span class="p-opt-lbl">' + esc(label) + '.</span>' +
+            '<span class="p-opt-txt">' + mdInline(text) + '</span>' +
+            (isRight ? '<span class="p-tick">✓</span>' : '') +
+          '</div>';
+        }).join('') + '</div>';
+      }
+      let inlineAns = '';
+      if (mode === 'inline') {
+        const rightLabels = isMcq
+          ? q.options.map(function (o, oi) {
+              const oid = String(o.id != null ? o.id : (o.label || oi));
+              return correctIds.indexOf(oid) >= 0 ? (o.label || String.fromCharCode(65 + oi)) : null;
+            }).filter(Boolean)
+          : [];
+        if (rightLabels.length || q.answer_md) {
+          inlineAns = '<div class="p-ans">' +
+            '<div class="p-ans-title">Đáp án' + (rightLabels.length ? ': ' + esc(rightLabels.join(', ')) : '') + '</div>' +
+            (q.answer_md ? '<div class="p-ans-body">' + md(q.answer_md) + '</div>' : '') +
+          '</div>';
+        }
+      }
+      return '<article class="p-q">' +
+        '<div class="p-q-head"><span class="p-q-num">' + esc(q.label || ('Câu ' + (idx + 1))) + '</span>' +
+          '<span class="p-q-type">' + esc(isMcq ? 'Trắc nghiệm' : (q.qtype || 'Tự luận')) + '</span></div>' +
+        '<div class="p-stem">' + md(q.stem_md || '') + '</div>' +
+        partsHtml + optsHtml + inlineAns +
+      '</article>';
+    }).join('');
+
+    let keySection = '';
+    if (mode === 'key_end') {
+      const mcqRows = [];
+      const detailRows = [];
+      qs.forEach(function (q, idx) {
+        const qLabel = q.label || ('Câu ' + (idx + 1));
+        const isMcq = isMcqQuestion(q);
+        const correctIds = Array.isArray(q.correct_option_ids) ? q.correct_option_ids.map(String) : [];
+        let ansLetter = '';
+        if (isMcq) {
+          ansLetter = q.options.map(function (o, oi) {
+            const oid = String(o.id != null ? o.id : (o.label || oi));
+            return correctIds.indexOf(oid) >= 0 ? (o.label || String.fromCharCode(65 + oi)) : null;
+          }).filter(Boolean).join(', ');
+          mcqRows.push('<div class="p-key-cell"><b>' + esc(qLabel) + '</b><span>' + esc(ansLetter || '—') + '</span></div>');
+        }
+        if (q.answer_md) {
+          detailRows.push('<div class="p-sol-item"><b>' + esc(qLabel) + (ansLetter ? ' (' + esc(ansLetter) + ')' : '') + ':</b> ' + md(q.answer_md) + '</div>');
+        }
+      });
+      keySection = '<section class="p-key-page">' +
+        '<h2 class="p-key-h">ĐÁP ÁN &amp; LỜI GIẢI THAM KHẢO — ' + esc(title) + '</h2>' +
+        (mcqRows.length ? '<div class="p-key-grid">' + mcqRows.join('') + '</div>' : '') +
+        (detailRows.length ? '<div class="p-sol-list">' + detailRows.join('') + '</div>' : '<div class="p-muted">Bộ đề này chưa có lời giải chi tiết bằng chữ.</div>') +
+      '</section>';
+    }
+
+    const headerBoxHtml = showHeaderBox
+      ? '<div class="p-student-box"><span>Họ và tên: ..................................................</span><span>MSSV: ............................</span><span>Điểm: ........ / 10</span></div>'
+      : '';
+
+    return '<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8" />' +
+      '<title>' + esc(title) + ' — Bản in Study Studio</title>' +
+      '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;600&display=swap" />' +
+      '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />' +
+      '<style>' +
+        '@page{size:A4;margin:13mm 14mm}' +
+        '*{box-sizing:border-box}' +
+        'body{margin:0;background:#F3F4F6;color:#111827;font:13px/1.55 "Be Vietnam Pro",system-ui,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+        '.p-bar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:10px 18px;background:#991B1B;color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.15)}' +
+        '.p-bar b{font-size:14px}.p-bar .sp{flex:1}' +
+        '.p-btn{border:none;border-radius:8px;padding:7px 14px;font:600 13px "Be Vietnam Pro",sans-serif;cursor:pointer}' +
+        '.p-btn.pri{background:#fff;color:#991B1B}.p-btn.ghost{background:rgba(255,255,255,.18);color:#fff}' +
+        '.p-sheet{max-width:210mm;margin:16px auto;background:#fff;padding:14mm 15mm;box-shadow:0 4px 20px rgba(0,0,0,.08);border-radius:6px}' +
+        '.p-doc-head{border-bottom:2px solid #111827;padding-bottom:10px;margin-bottom:14px}' +
+        '.p-doc-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}' +
+        '.p-kicker{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#6B7280}' +
+        '.p-title{margin:3px 0 0;font-size:19px;font-weight:700;color:#111827;line-height:1.25}' +
+        '.p-meta{font-size:12px;color:#4B5563;text-align:right;white-space:nowrap}' +
+        '.p-student-box{display:flex;flex-wrap:wrap;gap:14px;margin-top:10px;padding-top:8px;border-top:1px dashed #D1D5DB;font-size:12.5px;color:#374151}' +
+        '.p-body{display:block}' +
+        (cols === 2 ? '.p-body{column-count:2;column-gap:16px}' : '') +
+        '.p-q{break-inside:avoid;page-break-inside:avoid;margin-bottom:13px;padding-bottom:10px;border-bottom:1px solid #E5E7EB}' +
+        '.p-q-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}' +
+        '.p-q-num{font-weight:700;font-size:13.5px;color:#991B1B}' +
+        '.p-q-type{font-size:10.5px;padding:1px 7px;border-radius:99px;background:#F3F4F6;color:#4B5563;font-weight:600}' +
+        '.p-stem p{margin:4px 0}.p-stem pre,.p-ans pre{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:6px;padding:7px 9px;font:11.5px/1.45 "JetBrains Mono",monospace;overflow-x:auto;white-space:pre-wrap;word-break:break-word}' +
+        '.p-stem code,.p-ans code{font-family:"JetBrains Mono",monospace;font-size:11.5px;background:#F3F4F6;padding:1px 4px;border-radius:4px}' +
+        '.p-stem pre code,.p-ans pre code{background:none;padding:0}' +
+        '.p-parts{margin:5px 0 5px 10px;padding-left:8px;border-left:2px solid #D1D5DB}' +
+        '.p-opts{display:grid;gap:4px;margin-top:6px;padding-left:4px}' +
+        '.p-opt{display:flex;align-items:flex-start;gap:6px;padding:3px 6px;border-radius:5px}' +
+        '.p-opt.right{background:#ECFDF5;border:1px solid #86EFAC;font-weight:600}' +
+        '.p-opt-lbl{font-weight:700;min-width:20px}.p-opt-txt{flex:1}.p-tick{color:#15803D;font-weight:700}' +
+        '.p-ans{margin-top:7px;padding:7px 10px;background:#FFF7ED;border-left:3px solid #EA580C;border-radius:4px;font-size:12.5px}' +
+        '.p-ans-title{font-weight:700;color:#C2410C;margin-bottom:3px}' +
+        '.p-ans-body p{margin:3px 0}' +
+        '.p-key-page{break-before:page;page-break-before:always;padding-top:4px}' +
+        '.p-key-h{font-size:15px;margin:0 0 12px;padding-bottom:6px;border-bottom:2px solid #111827;text-transform:uppercase}' +
+        '.p-key-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px;margin-bottom:14px}' +
+        '.p-key-cell{display:flex;justify-content:space-between;align-items:center;border:1px solid #D1D5DB;border-radius:5px;padding:4px 8px;font-size:12px}' +
+        '.p-key-cell span{font-weight:700;color:#991B1B}' +
+        '.p-sol-item{margin-bottom:8px;padding-bottom:6px;border-bottom:1px dashed #E5E7EB;font-size:12.5px;break-inside:avoid}' +
+        '.p-sol-item p{margin:3px 0}' +
+        '.p-muted{color:#6B7280;font-style:italic}' +
+        'img{max-width:100%;height:auto}' +
+        '@media print{body{background:#fff}.p-bar{display:none!important}.p-sheet{margin:0;padding:0;max-width:none;box-shadow:none;border-radius:0}}' +
+      '</style></head><body>' +
+      '<div class="p-bar">' +
+        '<b>🖨️ Bản in Study Studio · ' + esc(title) + ' (' + qs.length + ' câu)</b>' +
+        '<span class="sp"></span>' +
+        '<button type="button" class="p-btn pri" onclick="window.print()">🖨️ In / Lưu PDF</button>' +
+        '<button type="button" class="p-btn ghost" onclick="window.close()">✕ Đóng</button>' +
+      '</div>' +
+      '<div class="p-sheet">' +
+        '<header class="p-doc-head">' +
+          '<div class="p-doc-top">' +
+            '<div><div class="p-kicker">Study Studio · ' + esc(subjName) + '</div><h1 class="p-title">' + esc(title) + '</h1></div>' +
+            '<div class="p-meta"><b>' + qs.length + ' câu hỏi</b><br/>' + esc(mode === 'blank' ? 'Bản đề thi trắng' : (mode === 'inline' ? 'Bản ôn tập kèm lời giải' : 'Đề thi + Đáp án cuối trang')) + '</div>' +
+          '</div>' +
+          headerBoxHtml +
+        '</header>' +
+        '<main class="p-body">' + qBlocks + '</main>' +
+        keySection +
+      '</div>' +
+      '<script>' +
+        'window.addEventListener("load",function(){' +
+          'var go=function(){setTimeout(function(){try{window.print();}catch(e){}},350);};' +
+          'if(document.fonts&&document.fonts.ready){document.fonts.ready.then(go).catch(go);}else{go();}' +
+        '});' +
+      '</script></body></html>';
+  }
+
+  function runExamPrint(opts) {
+    if (!examPrintCtx) return;
+    const html = buildExamPrintHtml(examPrintCtx, opts);
+    closeModal();
+    let win = null;
+    try { win = window.open('', '_blank'); } catch (e) { win = null; }
+    if (win && win.document) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      toast('🖨️ Đã mở Bản in — chọn "Lưu dưới dạng PDF" để tải file PDF nhé!');
+      return;
+    }
+    // Fallback bằng iframe ẩn nếu trình duyệt/PWA chặn popup
+    let ifr = document.getElementById('examPrintFrame');
+    if (ifr) ifr.remove();
+    ifr = document.createElement('iframe');
+    ifr.id = 'examPrintFrame';
+    ifr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+    document.body.appendChild(ifr);
+    const idoc = ifr.contentWindow && ifr.contentWindow.document;
+    if (idoc) {
+      idoc.open();
+      idoc.write(html);
+      idoc.close();
+      toast('🖨️ Đang mở hộp thoại In / Lưu PDF...');
+    } else {
+      toast('Trình duyệt đang chặn cửa sổ in — hãy cho phép popup nhé!');
+    }
+  }
+
   function renderExamQuestionCard(q, idx, opts) {
     opts = opts || {};
     const qid = String(q.id || idx);
@@ -1667,6 +1902,7 @@
         (!examActive.submitted
           ? '<button type="button" class="btn sm" style="background:#FFFFFF;color:#B91C1C;font-weight:700" data-act="examSubmit">✓ Nộp bài &amp; Chấm điểm</button>'
           : '<button type="button" class="btn sm" style="background:#FFFFFF;color:#B91C1C;font-weight:700" data-act="examRetry">↻ Làm lại đề này</button>') +
+        '<button type="button" class="btn sm" style="background:rgba(255,255,255,.16);color:#FFFFFF;border-color:rgba(255,255,255,.3)" data-act="examPrintActive">🖨️ In / PDF</button>' +
         '<button type="button" class="btn sm" style="background:rgba(255,255,255,.16);color:#FFFFFF;border-color:rgba(255,255,255,.3)" data-act="examExit">← Thoát</button>' +
       '</div>';
 
@@ -1697,6 +1933,7 @@
       '<div class="row wrap" style="gap:8px;margin-bottom:10px">' +
         '<div><div class="kicker">Kho Đề Cũ &amp; Luyện Thi</div><h2 style="margin:2px 0 0">Đề thi các môn</h2></div>' +
         '<span class="spacer"></span>' +
+        (questions.length ? '<button type="button" class="btn sm" data-act="examPrintSubj">🖨️ Bản in / PDF</button>' : '') +
         '<button type="button" class="btn sm primary" data-act="openExamImport">📥 Nhập dữ liệu đề (.json)</button>' +
       '</div>' +
       '<div class="row wrap" style="gap:6px">' + subjPills + '</div>' +
@@ -1728,9 +1965,10 @@
           return '<div class="exam-doc-card">' +
             '<div style="font-weight:700;font-size:14px;line-height:1.35">' + esc(d.title) + '</div>' +
             '<div class="small muted">' + (dqs.length || d.question_count || 0) + ' câu hỏi' + (d.semester ? ' · Kỳ ' + esc(d.semester) : '') + '</div>' +
-            '<div class="row" style="gap:6px;margin-top:auto">' +
+            '<div class="row wrap" style="gap:6px;margin-top:auto">' +
               '<button type="button" class="btn sm primary" data-act="examStartDoc" data-id="' + esc(d.id) + '">▶ Làm đề này</button>' +
               '<button type="button" class="btn sm" data-act="examViewDocBank" data-id="' + esc(d.id) + '">Xem đáp án</button>' +
+              '<button type="button" class="btn sm ghost" data-act="examPrintDoc" data-id="' + esc(d.id) + '" title="Xuất bản in / PDF đề này">🖨️ PDF</button>' +
             '</div>' +
           '</div>';
         }).join('') + '</div></div>';
@@ -1793,6 +2031,7 @@
             '<option value="essay" ' + (examBankFilter === 'essay' ? 'selected' : '') + '>Tự luận / Code</option>' +
             '<option value="wrong" ' + (examBankFilter === 'wrong' ? 'selected' : '') + '>Hay sai</option>' +
           '</select>' +
+          (filtered.length ? '<button type="button" class="btn sm accent" data-act="examPrintBank">🖨️ In bộ lọc (' + filtered.length + ')</button>' : '') +
         '</div>' +
       '</div>' +
       filtered.slice(0, 40).map(function (q, i) {
@@ -5459,6 +5698,57 @@
       }
       case 'examViewDocBank': {
         examMode = 'bank'; examBankDocId = ds.id; examBankQuery = ''; render(); break;
+      }
+      case 'examPrintDoc': {
+        const c = examCourseCache[examSubj] || { docs: [], questions: [] };
+        const docObj = (c.docs || []).filter(function (d) { return String(d.id) === String(ds.id); })[0];
+        const qs = (c.questions || []).filter(function (q) { return String(q.document_id) === String(ds.id); });
+        openExamPrintModal({ title: docObj ? docObj.title : 'Đề thi', sid: examSubj, questions: qs });
+        break;
+      }
+      case 'examPrintActive': {
+        if (!examActive) break;
+        openExamPrintModal({ title: examActive.title, sid: examActive.sid, questions: examActive.questions || [] });
+        break;
+      }
+      case 'examPrintSubj': {
+        const c = examCourseCache[examSubj] || { questions: [] };
+        const qs = c.questions || [];
+        openExamPrintModal({ title: 'Trọn bộ đề ôn tập ' + ((SUBJ[examSubj] || {}).name || examSubj), sid: examSubj, questions: qs });
+        break;
+      }
+      case 'examPrintBank': {
+        const c = examCourseCache[examSubj] || { docs: [], questions: [] };
+        const qLow = L.fold(examBankQuery.trim());
+        const filtered = (c.questions || []).filter(function (q) {
+          if (examBankDocId && String(q.document_id) !== String(examBankDocId)) return false;
+          if (examBankFilter === 'mcq' && !isMcqQuestion(q)) return false;
+          if (examBankFilter === 'essay' && isMcqQuestion(q)) return false;
+          if (examBankFilter === 'wrong') {
+            const st = examProgress.stats && examProgress.stats[String(q.id)];
+            if (!st || !st.wrong) return false;
+          }
+          if (qLow) {
+            const hay = L.fold((q.stem_md || '') + ' ' + (q.answer_md || '') + ' ' + (q.label || ''));
+            if (hay.indexOf(qLow) < 0) return false;
+          }
+          return true;
+        });
+        const docObj = examBankDocId ? (c.docs || []).filter(function (d) { return String(d.id) === String(examBankDocId); })[0] : null;
+        const lbl = docObj ? docObj.title : ('Bộ lọc câu hỏi · ' + ((SUBJ[examSubj] || {}).short || examSubj));
+        openExamPrintModal({ title: lbl, sid: examSubj, questions: filtered });
+        break;
+      }
+      case 'examDoPrint': {
+        const modeEl = $('#examPrintModeIn');
+        const colsEl = $('#examPrintColsIn');
+        const hdrEl = $('#examPrintHeaderIn');
+        runExamPrint({
+          mode: modeEl ? modeEl.value : 'key_end',
+          cols: colsEl ? (+colsEl.value || 1) : 1,
+          showHeaderBox: hdrEl ? !!hdrEl.checked : true
+        });
+        break;
       }
       case 'examStartMix': {
         const c = examCourseCache[examSubj] || { questions: [] };
