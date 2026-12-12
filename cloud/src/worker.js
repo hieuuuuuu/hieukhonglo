@@ -224,6 +224,7 @@ function buildSystemPrompt(stateSummary, docSnippets, memories) {
     + '9) Ghi vào Nhật ký (Diary) của ngày hôm nay (khi người dùng dùng lệnh /me hoặc nhờ lưu tâm sự về bản thân vào nhật ký):\n```action\n{"type":"add_diary","date":"YYYY-MM-DD","title":"Tiêu đề ngắn","body":"Nội dung trải lòng","mood":"calm"}\n```\n'
     + 'HỖ TRỢ LỆNH NHANH SLASH COMMANDS (nếu có tag đầu câu thì BẮT BUỘC thực hiện đúng đích; nếu KHÔNG có tag thì tự đọc hiểu và chọn hành động phù hợp):\n'
     + '- `/note ...` => BẮT BUỘC tạo `add_note` (deadline/việc cần làm => folder `"Nhiệm vụ"`, danh sách cá nhân => folder `"Cá nhân"`).\n'
+    + '- `/noti ...` => BẮT BUỘC tạo `add_note` với `"folder":"Nhiệm vụ"` VÀ BẮT BUỘC điền `"reminderAt":"YYYY-MM-DDTHH:MM"` chính xác theo ngày giờ người dùng yêu cầu để hiện ở tab Hôm nay & bắn thông báo về điện thoại.\n'
     + '- `/gym ...` => BẮT BUỘC ghi nhận `log_gym` (nếu kể bài tập/tạ) hoặc `plan_gym_day` (nếu bảo hôm nay/mai đi tập).\n'
     + '- `/me ...` => BẮT BUỘC lưu vào Nhật ký `add_diary` (nếu là tâm sự/suy nghĩ về bản thân) hoặc `add_note` folder `"Cá nhân"`.\n'
     + 'LƯU Ý: Chỉ thêm khối ```action``` khi thật sự cần thực hiện hành động; đừng bao giờ giải thích về khối action.\n\n'

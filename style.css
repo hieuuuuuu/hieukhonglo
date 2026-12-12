@@ -392,10 +392,10 @@ textarea { resize: vertical; min-height: 76px; }
 
 /* ---------- Focus: Pomodoro + SoundCloud Studio ---------- */
 .timer-card { text-align: center; }
-.ring { position: relative; width: 224px; height: 224px; margin: 10px auto 14px; }
-.ring svg { transform: rotate(-90deg); }
+.ring { position: relative; width: 256px; height: 256px; margin: 10px auto 14px; }
+.ring svg { transform: rotate(-90deg); width: 100%; height: 100%; }
 .ring .time { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.ring .time b { font-family: var(--font-mono); font-size: 42px; font-weight: 600; letter-spacing: -0.02em; color: var(--ink); }
+.ring .time b { font-family: var(--font-mono); font-size: 48px; font-weight: 600; letter-spacing: -0.02em; color: var(--ink); }
 .presets { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin: 10px 0 12px; }
 .presets .btn.on { background: var(--accent); color: #FFFFFF; border-color: var(--accent); }
 .form-grid { display: grid; gap: 8px; text-align: left; margin: 14px 0; }
@@ -1403,6 +1403,38 @@ textarea { resize: vertical; min-height: 76px; }
   padding: 6px 4px; border-bottom: 1px dashed var(--line);
 }
 .sc-pl-track:last-child { border-bottom: 0; }
+.sc-nature-card {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  cursor: pointer;
+  margin-top: 8px;
+  aspect-ratio: 16 / 10;
+  min-height: 240px;
+  background: #1C1917;
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 22px rgba(127, 29, 29, 0.12);
+}
+.sc-nature-card img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1), opacity 220ms ease;
+}
+.sc-nature-card:hover img { transform: scale(1.03); }
+.sc-nature-cap {
+  position: absolute; left: 10px; right: 10px; bottom: 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 12px; border-radius: 99px;
+  background: rgba(24, 24, 27, 0.56);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  color: #FFFFFF; font-size: 12px; font-weight: 600;
+}
+.notes-folder.drag-over {
+  background: #FEE2E2 !important;
+  border: 1.5px dashed var(--accent) !important;
+  color: var(--accent-hover) !important;
+  transform: scale(1.02);
+}
+.note-card.dragging { opacity: 0.45; }
 
 /* Home Planned Gym To-Do Card */
 .home-gym-card {
@@ -1530,7 +1562,7 @@ textarea { resize: vertical; min-height: 76px; }
 .pomo-btn.pause { background: rgba(255, 255, 255, 0.16); color: #FFFFFF; }
 .pomo-btn.restart { background: rgba(254, 240, 138, 0.2); border-color: rgba(254, 240, 138, 0.45); color: #FEF08A; }
 .pomo-btn.stop { background: #FFFFFF; border-color: #FFFFFF; color: #B91C1C; box-shadow: 0 8px 22px rgba(69, 10, 10, 0.32); }
-.focus-center-wrap { max-width: 620px; margin: 0 auto 18px; }
+.focus-center-wrap { max-width: 660px; margin: 0 auto 18px; }
 @media (max-width: 560px) {
   .pomo-fs-controls { gap: 8px; }
   .pomo-btn { padding: 13px 6px; font-size: 13.5px; }
@@ -1837,6 +1869,38 @@ textarea { resize: vertical; min-height: 76px; }
   padding: 6px 4px; border-bottom: 1px dashed var(--line);
 }
 .sc-pl-track:last-child { border-bottom: 0; }
+.sc-nature-card {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  cursor: pointer;
+  margin-top: 8px;
+  aspect-ratio: 16 / 10;
+  min-height: 240px;
+  background: #1C1917;
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 22px rgba(127, 29, 29, 0.12);
+}
+.sc-nature-card img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1), opacity 220ms ease;
+}
+.sc-nature-card:hover img { transform: scale(1.03); }
+.sc-nature-cap {
+  position: absolute; left: 10px; right: 10px; bottom: 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 12px; border-radius: 99px;
+  background: rgba(24, 24, 27, 0.56);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  color: #FFFFFF; font-size: 12px; font-weight: 600;
+}
+.notes-folder.drag-over {
+  background: #FEE2E2 !important;
+  border: 1.5px dashed var(--accent) !important;
+  color: var(--accent-hover) !important;
+  transform: scale(1.02);
+}
+.note-card.dragging { opacity: 0.45; }
 
 /* Home Planned Gym To-Do Card */
 .home-gym-card {
@@ -1964,7 +2028,7 @@ textarea { resize: vertical; min-height: 76px; }
 .pomo-btn.pause { background: rgba(255, 255, 255, 0.16); color: #FFFFFF; }
 .pomo-btn.restart { background: rgba(254, 240, 138, 0.2); border-color: rgba(254, 240, 138, 0.45); color: #FEF08A; }
 .pomo-btn.stop { background: #FFFFFF; border-color: #FFFFFF; color: #B91C1C; box-shadow: 0 8px 22px rgba(69, 10, 10, 0.32); }
-.focus-center-wrap { max-width: 620px; margin: 0 auto 18px; }
+.focus-center-wrap { max-width: 660px; margin: 0 auto 18px; }
 @media (max-width: 560px) {
   .pomo-fs-controls { gap: 8px; }
   .pomo-btn { padding: 13px 6px; font-size: 13.5px; }

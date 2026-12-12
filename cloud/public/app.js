@@ -46,6 +46,22 @@
   let scQueue = { playlistId: null, idx: -1 };
   let scOpenPlId = null;
   let scSyncingSets = false;
+  const SC_NATURE_PHOTOS = [
+    { url: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=2560&q=85&auto=format&fit=crop', label: 'Yosemite Valley · Bình minh' },
+    { url: 'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?w=2560&q=85&auto=format&fit=crop', label: 'Biển mây trên đỉnh núi' },
+    { url: 'https://images.unsplash.com/photo-1469474968028-56623f02e42e?w=2560&q=85&auto=format&fit=crop', label: 'Nắng sớm xuyên rừng thông' },
+    { url: 'https://images.unsplash.com/photo-1501785888041-af3ef285b470?w=2560&q=85&auto=format&fit=crop', label: 'Hồ nước xanh vùng Alps' },
+    { url: 'https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=2560&q=85&auto=format&fit=crop', label: 'Rừng nguyên sinh tĩnh lặng' },
+    { url: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=2560&q=85&auto=format&fit=crop', label: 'Sóng biển hoàng hôn' },
+    { url: 'https://images.unsplash.com/photo-1519681393784-d120267933ba?w=2560&q=85&auto=format&fit=crop', label: 'Bầu trời sao trên đỉnh tuyết' },
+    { url: 'https://images.unsplash.com/photo-1433086966358-54859d0ed716?w=2560&q=85&auto=format&fit=crop', label: 'Thác nước giữa rừng xanh' },
+    { url: 'https://images.unsplash.com/photo-1472214103451-9374bd1c798e?w=2560&q=85&auto=format&fit=crop', label: 'Thảo nguyên nắng chiều' },
+    { url: 'https://images.unsplash.com/photo-1531366936337-7c912a4589a7?w=2560&q=85&auto=format&fit=crop', label: 'Cực quang Bắc Cực' },
+    { url: 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?w=2560&q=85&auto=format&fit=crop', label: 'Đỉnh núi hùng vĩ' },
+    { url: 'https://images.unsplash.com/photo-1500534314209-a25ddb2bd429?w=2560&q=85&auto=format&fit=crop', label: 'Sương mờ lúc bình minh' }
+  ];
+  let scNatureIdx = Math.floor(Math.random() * SC_NATURE_PHOTOS.length);
+  let draggedNoteId = null;
   let notesData = { folders: [], notes: [] };
   let noteViewMode = 'notes'; // 'notes' | 'diary'
   let diaryData = { entries: {} };
@@ -808,6 +824,7 @@
             notesData.todoFoldersV4 = true;
             notesChanged = true;
           }
+          if (dedupeNoteFolders()) notesChanged = true;
           if (notesChanged) saveNotesNow();
           if (!noteActiveId) {
             const f = notesData.notes.filter(function (n) { return !n.deleted; })[0];
@@ -1142,6 +1159,17 @@
     }).join('');
   }
 
+  function renderScNatureShowcase() {
+    const p = SC_NATURE_PHOTOS[scNatureIdx % SC_NATURE_PHOTOS.length];
+    return '<div class="sc-nature-card" data-act="scNextNature" title="Chạm vào ảnh để đổi sang ảnh thiên nhiên 4K ngẫu nhiên khác">' +
+      '<img src="' + esc(p.url) + '" alt="' + esc(p.label) + '" loading="eager" />' +
+      '<div class="sc-nature-cap">' +
+        '<span>🌿 ' + esc(p.label) + '</span>' +
+        '<span style="opacity:.88">↻ Chạm để đổi ảnh 4K</span>' +
+      '</div>' +
+    '</div>';
+  }
+
   function renderFocusSearchResultsInPlace() {
     const box = $('#scFocusSearchResults');
     if (!box) return;
@@ -1152,7 +1180,7 @@
     if (!scSearchResults.length) {
       box.innerHTML = scSearchQuery.length >= 2
         ? '<div class="small muted" style="padding:12px 2px">Không tìm thấy bài hát phù hợp. Thử từ khóa khác nhé.</div>'
-        : '<div class="empty small" style="padding:26px 12px">Gõ tên bài hát, ca sĩ hoặc playlist SoundCloud để tìm &amp; nghe ngay.</div>';
+        : renderScNatureShowcase();
       return;
     }
     box.innerHTML = '<div class="sc-search-results" style="max-height:460px">' + scSearchResults.map(function (item, idx) {
@@ -1908,6 +1936,7 @@
       '</div>' +
       '<div class="chat-in"><div class="chips" style="justify-content:flex-start;margin:0 0 8px">' +
       [
+        { cmd: '/noti ', label: '/noti · Hẹn giờ ĐT' },
         { cmd: '/note ', label: '/note · Ghi chú' },
         { cmd: '/gym ', label: '/gym · Tập Gym' },
         { cmd: '/me ', label: '/me · Bản thân' },
@@ -1915,7 +1944,7 @@
       ].map(function (c) {
         return '<button type="button" class="chip" style="font-weight:700;border-color:rgba(220,38,38,0.28);color:var(--accent-hover)" data-act="slashChip" data-cmd="' + esc(c.cmd) + '">' + esc(c.label) + '</button>';
       }).join('') +
-      '</div><div class="row"><input type="text" id="chatIn" placeholder="Nhắn Edward hoặc gõ /note, /gym, /me, /clear..." data-enter="chatSend"><button class="btn primary" data-act="chatSend" ' + (aiThinking ? 'disabled' : '') + '>Gửi</button></div></div></div>';
+      '</div><div class="row"><input type="text" id="chatIn" placeholder="Nhắn Edward hoặc gõ /noti, /note, /gym, /me, /clear..." data-enter="chatSend"><button class="btn primary" data-act="chatSend" ' + (aiThinking ? 'disabled' : '') + '>Gửi</button></div></div></div>';
   }
   function scrollChat() { const e = $('#chatMsgs'); if (e) e.scrollTop = e.scrollHeight; }
 
@@ -2054,9 +2083,12 @@
       return;
     }
 
-    // Xử lý các câu lệnh Slash Commands: /note, /gym, /me, /todo (nếu không có tag thì AI tự nhận diện)
+    // Xử lý các câu lệnh Slash Commands: /noti, /note, /gym, /me, /todo (nếu không có tag thì AI tự nhận diện)
     let aiPromptText = text;
-    if (/^\/note\b/i.test(text)) {
+    if (/^\/noti\b/i.test(text)) {
+      const rest = text.replace(/^\/noti\b\s*/i, '').trim();
+      aiPromptText = '[LỆNH /noti — BẮT BUỘC tạo action add_note với "folder":"Nhiệm vụ" VÀ BẮT BUỘC điền "reminderAt":"YYYY-MM-DDTHH:MM" chính xác theo ngày giờ Việt Nam yêu cầu để hiện ở tab Hôm nay và đẩy chuông thông báo về điện thoại]: ' + rest;
+    } else if (/^\/note\b/i.test(text)) {
       const rest = text.replace(/^\/note\b\s*/i, '').trim();
       aiPromptText = '[LỆNH /note — BẮT BUỘC lưu vào tab Note bằng action add_note; nếu là deadline/việc cần làm => folder "Nhiệm vụ", nếu là danh sách/kiến thức cá nhân => folder "Cá nhân"]: ' + rest;
     } else if (/^\/todo\b/i.test(text)) {
@@ -2409,7 +2441,7 @@
       '</div>' +
     '</section>';
 
-    // LEFT HALF (50%): Tìm kiếm Soundcloud + ảnh đại diện từng bài
+    // LEFT HALF (50%): Tìm kiếm Soundcloud + ảnh 4K thiên nhiên khi chưa tìm kiếm
     const searchResHtml = scSearching
       ? '<div class="small muted" style="padding:12px 2px">Đang tìm kiếm trên SoundCloud...</div>'
       : (scSearchResults.length ? '<div class="sc-search-results" style="max-height:460px">' + scSearchResults.map(function (item, idx) {
@@ -2423,11 +2455,13 @@
             '<button type="button" class="btn sm" data-act="scOpenAddToPlModal" data-idx="' + idx + '" title="Thêm vào Playlist">+ Playlist</button>' +
             '<button type="button" class="btn sm ghost" data-act="scSaveFocusRes" data-idx="' + idx + '" title="Lưu thành kênh 1 chạm">★</button>' +
           '</div>';
-        }).join('') + '</div>' : '<div class="empty small" style="padding:26px 12px">Gõ tên bài hát, ca sĩ hoặc playlist SoundCloud để tìm &amp; nghe ngay.</div>');
+        }).join('') + '</div>' : renderScNatureShowcase());
 
     const leftCol = '<div class="card">' +
       '<div class="row" style="margin-bottom:10px">' +
         '<div><div class="kicker">Tìm kiếm</div><h2 style="margin:2px 0 0;font-size:19px">Soundcloud</h2></div>' +
+        '<span class="spacer"></span>' +
+        ((scSearchQuery || scSearchResults.length) ? '<button type="button" class="btn sm ghost" data-act="scClearSearch" title="Đóng tìm kiếm để xem ảnh 4K">✕ Xóa tìm</button>' : '') +
       '</div>' +
       '<div class="row wrap" style="gap:7px;margin-bottom:10px">' +
         '<input type="text" id="scFocusSearchIn" value="' + esc(scSearchQuery) + '" placeholder="Tìm bài hát, ca sĩ, playlist..." data-enter="scFocusSearch" style="flex:1;min-width:160px" />' +
@@ -2441,7 +2475,7 @@
       errHtml +
     '</div>';
 
-    // RIGHT HALF (50%): Playlist của tôi + Kênh nhạc 1 chạm + Đồng bộ nick SC
+    // RIGHT HALF (50%): GỘP THÀNH 1 KHỐI DUY NHẤT — Kênh nhạc 1 chạm & Playlist (tạo list, dán link, đồng bộ SC)
     const channelsHtml = sc.saved.length
       ? '<div class="sc-channel-grid">' + sc.saved.map(function (item, idx) {
           const active = item.url === sc.activeUrl && !scError;
@@ -2455,7 +2489,7 @@
             '<button type="button" class="btn sm ghost danger" data-act="scDel" data-idx="' + idx + '" onclick="event.stopPropagation()" title="Xóa kênh" style="padding:4px 6px">✕</button>' +
           '</div>';
         }).join('') + '</div>'
-      : '<div class="small muted" style="padding:8px 2px">Chưa có kênh nào. Dán link hoặc bấm Đồng bộ nick SC ở trên nhé!</div>';
+      : '';
 
     const presetsStrip = '<div class="row wrap" style="gap:6px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)">' +
       '<span class="small muted" style="margin-right:2px">Gợi ý:</span>' +
@@ -2465,7 +2499,7 @@
     '</div>';
 
     const playlistsHtml = pls.length
-      ? pls.map(function (pl) {
+      ? '<div style="margin-bottom:10px">' + pls.map(function (pl) {
           const open = scOpenPlId === pl.id;
           const tracks = pl.tracks || [];
           return '<div class="sc-pl-box">' +
@@ -2473,7 +2507,7 @@
               '<span style="font-size:16px">' + (open ? '📂' : '🎵') + '</span>' +
               '<div style="flex:1;min-width:0">' +
                 '<div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(pl.name) + '</div>' +
-                '<div class="small muted">' + tracks.length + ' bài hát</div>' +
+                '<div class="small muted">' + tracks.length + ' bài hát · Playlist 1 chạm</div>' +
               '</div>' +
               (tracks.length ? '<button type="button" class="btn sm primary" data-act="scPlayCustomPl" data-id="' + esc(pl.id) + '" onclick="event.stopPropagation()">' + ICON.play + ' Phát</button>' : '') +
               '<button type="button" class="btn sm ghost danger" data-act="scDelPlaylist" data-id="' + esc(pl.id) + '" onclick="event.stopPropagation()" title="Xóa playlist">✕</button>' +
@@ -2494,34 +2528,26 @@
               }).join('') : '<div class="small muted" style="padding:6px 2px">Playlist trống — tìm nhạc bên trái rồi bấm <b>+ Playlist</b> để thêm bài nhé.</div>') +
             '</div>' : '') +
           '</div>';
-        }).join('')
-      : '<div class="small muted" style="padding:8px 2px">Chưa có playlist tự tạo. Bấm <b>+ Tạo playlist</b> hoặc bấm <b>+ Playlist</b> ở kết quả tìm kiếm bên trái nhé!</div>';
+        }).join('') + '</div>'
+      : '';
 
-    const rightCol = '<div style="display:flex;flex-direction:column;gap:14px">' +
-      '<div class="card">' +
-        '<div class="row" style="margin-bottom:8px">' +
-          '<div><div class="kicker">Thư viện cá nhân · Đồng bộ Laptop ↔ ĐT</div><h3 style="margin:2px 0 0">Playlist của tôi</h3></div>' +
-          '<span class="spacer"></span>' +
-          '<button type="button" class="btn sm primary" data-act="scCreatePlaylist">+ Tạo playlist</button>' +
-        '</div>' +
-        playlistsHtml +
+    const rightCol = '<div class="card">' +
+      '<div class="row" style="margin-bottom:10px">' +
+        '<div><div class="kicker">Nghe nhanh</div><h3 style="margin:2px 0 0">Kênh nhạc 1 chạm &amp; Playlist</h3></div>' +
+        '<span class="spacer"></span>' +
+        '<button type="button" class="btn sm primary" data-act="scCreatePlaylist">+ Tạo playlist</button>' +
       '</div>' +
-      '<div class="card">' +
-        '<div class="row" style="margin-bottom:8px">' +
-          '<div><div class="kicker">Nghe nhanh</div><h3 style="margin:2px 0 0">Kênh nhạc 1 chạm</h3></div>' +
-        '</div>' +
-        '<div class="row" style="gap:6px;margin-bottom:8px">' +
-          '<input type="text" id="scUrlIn" placeholder="Dán link playlist / bài hát SoundCloud..." data-enter="scLoad" style="flex:1;min-width:140px" />' +
-          '<button type="button" class="btn accent" data-act="scLoad" style="white-space:nowrap">+ Thêm kênh</button>' +
-        '</div>' +
-        '<div class="row" style="gap:6px;margin-bottom:6px">' +
-          '<input type="text" id="scUserSyncIn" value="' + esc(sc.scUsername || '') + '" placeholder="Nick SoundCloud của bạn (VD: hieusy...)" data-enter="scSyncProfileSets" style="flex:1;min-width:140px" />' +
-          '<button type="button" class="btn sm" data-act="scSyncProfileSets" ' + (scSyncingSets ? 'disabled' : '') + ' style="white-space:nowrap">' + (scSyncingSets ? 'Đang kéo...' : '↻ Đồng bộ nick SC') + '</button>' +
-        '</div>' +
-        '<div class="small muted" style="font-size:11.5px;margin-bottom:4px">Tự động kéo toàn bộ playlist công khai từ nick SoundCloud của bạn về làm kênh 1 chạm.</div>' +
-        channelsHtml +
-        presetsStrip +
+      '<div class="row" style="gap:6px;margin-bottom:8px">' +
+        '<input type="text" id="scUrlIn" placeholder="Dán link playlist / bài hát SoundCloud..." data-enter="scLoad" style="flex:1;min-width:140px" />' +
+        '<button type="button" class="btn accent" data-act="scLoad" style="white-space:nowrap">+ Thêm kênh</button>' +
       '</div>' +
+      '<div class="row" style="gap:6px;margin-bottom:10px">' +
+        '<input type="text" id="scUserSyncIn" value="' + esc(sc.scUsername || '') + '" placeholder="Nick SoundCloud của bạn (VD: hieusy...)" data-enter="scSyncProfileSets" style="flex:1;min-width:140px" />' +
+        '<button type="button" class="btn sm" data-act="scSyncProfileSets" ' + (scSyncingSets ? 'disabled' : '') + ' style="white-space:nowrap">' + (scSyncingSets ? 'Đang kéo...' : '↻ Đồng bộ nick SC') + '</button>' +
+      '</div>' +
+      playlistsHtml +
+      channelsHtml +
+      presetsStrip +
     '</div>';
 
     return hero + '<div class="sc-split-grid">' + leftCol + rightCol + '</div>';
@@ -2685,10 +2711,65 @@
     return findNoteById(noteActiveId);
   }
 
+  function dedupeNoteFolders() {
+    if (!notesData) return false;
+    if (!Array.isArray(notesData.folders)) notesData.folders = [];
+    let changed = false;
+    const canonMap = {};
+    const out = [];
+    const canonicalName = function (raw) {
+      const s = String(raw || '').trim();
+      const fl = L.fold(s);
+      if (fl === 'nhiem vu' || fl === 'to-do list' || fl === 'todo list') return 'Nhiệm vụ';
+      if (fl === 'ca nhan') return 'Cá nhân';
+      return s;
+    };
+    notesData.folders.forEach(function (raw) {
+      const c = canonicalName(raw);
+      if (!c) { changed = true; return; }
+      const k = L.fold(c);
+      if (!canonMap[k]) {
+        canonMap[k] = c;
+        out.push(c);
+      } else {
+        changed = true;
+      }
+      if (c !== raw) changed = true;
+    });
+    if (!canonMap['nhiem vu']) { out.unshift('Nhiệm vụ'); canonMap['nhiem vu'] = 'Nhiệm vụ'; changed = true; }
+    if (!canonMap['ca nhan']) { out.push('Cá nhân'); canonMap['ca nhan'] = 'Cá nhân'; changed = true; }
+    (notesData.notes || []).forEach(function (n) {
+      if (!n || !n.folder) return;
+      const c = canonicalName(n.folder);
+      const k = L.fold(c);
+      const mapped = canonMap[k] || c;
+      if (n.folder !== mapped) { n.folder = mapped; changed = true; }
+    });
+    if (changed) notesData.folders = out;
+    return changed;
+  }
+
+  function openFolderActionMenu(folderName) {
+    const others = (notesData.folders || []).filter(function (f) { return f !== folderName; });
+    const cnt = (notesData.notes || []).filter(function (n) { return !n.deleted && (n.folder || '') === folderName; }).length;
+    openModal(
+      '<div class="row" style="margin-bottom:10px"><div><div class="kicker">Thao tác thư mục · Chuột phải</div><h2 style="margin:0;font-size:18px">📁 ' + esc(folderName) + ' (' + cnt + ' ghi chú)</h2></div><span class="spacer"></span><button class="btn sm" data-act="closeModal">Đóng</button></div>' +
+      '<div class="note-act-list">' +
+        '<button type="button" class="note-act-item" data-act="folderMenuRename" data-folder="' + esc(folderName) + '"><span>✏️</span>Đổi tên thư mục</button>' +
+        '<button type="button" class="note-act-item danger" data-act="folderMenuDelete" data-folder="' + esc(folderName) + '"><span>🗑️</span>Xóa thư mục (chuyển ghi chú về Cá nhân)</button>' +
+      '</div>' +
+      (others.length ? '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><div class="kicker" style="margin-bottom:6px">🔗 Gộp toàn bộ thư mục này vào:</div><div class="row wrap" style="gap:6px">' +
+        others.map(function (of) {
+          return '<button type="button" class="btn sm" data-act="folderMenuMergeDo" data-from="' + esc(folderName) + '" data-to="' + esc(of) + '">→ Gộp vào ' + esc(of) + '</button>';
+        }).join('') +
+      '</div></div>' : '')
+    );
+  }
+
   function openNoteActionMenu(id) {
     const n = findNoteById(id);
     if (!n) return;
-    const folders = (notesData.folders || ['Học tập', 'Deadline', 'Cá nhân', 'Ý tưởng']).concat(['Chưa phân loại']);
+    const folders = (notesData.folders || ['Nhiệm vụ', 'Cá nhân']).concat(['Chưa phân loại']);
     const folderPills = folders.map(function (f) {
       const on = (n.folder || 'Chưa phân loại') === f;
       return '<button type="button" class="btn sm ' + (on ? 'primary' : '') + '" data-act="noteMenuMove" data-id="' + n.id + '" data-folder="' + esc(f) + '">' + esc(f) + '</button>';
@@ -2698,13 +2779,14 @@
       '<div class="note-act-list">' +
         '<button type="button" class="note-act-item" data-act="noteMenuPin" data-id="' + n.id + '"><span>📌</span>' + (n.pinned ? 'Bỏ ghim ưu tiên' : 'Ghim ưu tiên lên đầu') + '</button>' +
         '<button type="button" class="note-act-item" data-act="noteMenuFav" data-id="' + n.id + '"><span>⭐</span>' + (n.fav ? 'Bỏ yêu thích' : 'Đánh dấu yêu thích') + '</button>' +
-        '<button type="button" class="note-act-item" data-act="noteMenuRem" data-id="' + n.id + '"><span>🔔</span>' + (n.reminderAt ? 'Sửa lời nhắc (' + fmtRemLabel(n.reminderAt) + ')' : 'Đặt lời nhắc') + '</button>' +
+        '<button type="button" class="note-act-item" data-act="noteMenuRem" data-id="' + n.id + '"><span>🔔</span>' + (n.reminderAt ? 'Sửa deadline (' + fmtRemLabel(n.reminderAt) + ')' : 'Đặt deadline / lời nhắc') + '</button>' +
+        (!n.deleted ? '<button type="button" class="note-act-item" data-act="noteMenuMergePick" data-id="' + n.id + '"><span>🔗</span>Gộp với ghi chú khác...</button>' : '') +
         (n.deleted
           ? '<button type="button" class="note-act-item" data-act="noteMenuRestore" data-id="' + n.id + '"><span>♻️</span>Khôi phục ghi chú</button>' +
             '<button type="button" class="note-act-item danger" data-act="noteMenuPurge" data-id="' + n.id + '"><span>🗑️</span>Xóa vĩnh viễn</button>'
           : '<button type="button" class="note-act-item danger" data-act="noteMenuTrash" data-id="' + n.id + '"><span>🗑️</span>Xóa ghi chú</button>') +
       '</div>' +
-      (!n.deleted ? '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><div class="kicker" style="margin-bottom:6px">Chuyển thư mục</div><div class="row wrap" style="gap:6px">' + folderPills + '</div></div>' : '')
+      (!n.deleted ? '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><div class="kicker" style="margin-bottom:6px">Chuyển thư mục (hoặc kéo thả trực tiếp vào thư mục)</div><div class="row wrap" style="gap:6px">' + folderPills + '</div></div>' : '')
     );
   }
 
@@ -2847,7 +2929,7 @@
     el.innerHTML = list.map(function (n) {
       const on = n.id === noteActiveId;
       const prev = stripHtml(n.html) || 'Chưa có nội dung...';
-      return '<div class="note-card ' + (on ? 'on ' : '') + (n.pinned ? 'pinned' : '') + '" data-act="selectNote" data-id="' + n.id + '">' +
+      return '<div class="note-card ' + (on ? 'on ' : '') + (n.pinned ? 'pinned' : '') + '" draggable="true" data-act="selectNote" data-id="' + n.id + '">' +
         '<div class="row" style="gap:4px">' +
           (n.pinned ? '<span title="Ưu tiên" style="font-size:12px">📌</span>' : '') +
           '<div class="note-card-title" style="flex:1">' + esc(n.title || 'Ghi chú chưa đặt tên') + '</div>' +
@@ -2892,7 +2974,7 @@
         (folders.length ? folders.map(function (f) {
           const cnt = allLive.filter(function (n) { return (n.folder || '') === f; }).length;
           const fk = 'folder:' + f;
-          return '<div class="notes-folder ' + (noteViewMode === 'notes' && noteFilter === fk ? 'on' : '') + '" data-act="setNoteFilter" data-f="' + esc(fk) + '">' +
+          return '<div class="notes-folder ' + (noteViewMode === 'notes' && noteFilter === fk ? 'on' : '') + '" data-act="setNoteFilter" data-f="' + esc(fk) + '" data-folder="' + esc(f) + '" title="Kéo ghi chú thả vào đây · Chuột phải để gộp / đổi tên / xóa">' +
             '<span>' + esc(f) + '</span><span class="cnt">' + cnt + '</span>' +
           '</div>';
         }).join('') : '<div class="small muted" style="padding:6px 4px">Chưa có thư mục. Bấm <b>+ Mới</b> để tự tạo.</div>') +
@@ -2909,7 +2991,7 @@
     const listHtml = filtered.length ? filtered.map(function (n) {
       const on = n.id === noteActiveId;
       const prev = stripHtml(n.html) || 'Chưa có nội dung...';
-      return '<div class="note-card ' + (on ? 'on ' : '') + (n.pinned ? 'pinned' : '') + '" data-act="selectNote" data-id="' + n.id + '">' +
+      return '<div class="note-card ' + (on ? 'on ' : '') + (n.pinned ? 'pinned' : '') + '" draggable="true" data-act="selectNote" data-id="' + n.id + '">' +
         '<div class="row" style="gap:4px">' +
           (n.pinned ? '<span title="Ưu tiên" style="font-size:12px">📌</span>' : '') +
           '<div class="note-card-title" style="flex:1">' + esc(n.title || 'Ghi chú chưa đặt tên') + '</div>' +
@@ -3992,6 +4074,20 @@
         runSoundCloudSearch(q, k, 'focus');
         break;
       }
+      case 'scClearSearch': {
+        scSearchQuery = '';
+        scSearchResults = [];
+        scSearching = false;
+        render();
+        break;
+      }
+      case 'scNextNature': {
+        let next = Math.floor(Math.random() * SC_NATURE_PHOTOS.length);
+        if (next === scNatureIdx) next = (scNatureIdx + 1) % SC_NATURE_PHOTOS.length;
+        scNatureIdx = next;
+        renderFocusSearchResultsInPlace();
+        break;
+      }
       case 'scPlayFocusRes': {
         const item = scSearchResults[+ds.idx];
         if (item) loadSoundCloudInput(item.url, 'direct', { saveChannel: false, thumb: item.thumb || '', title: item.title || '', autoPlay: true });
@@ -4296,6 +4392,62 @@
       }
       case 'noteMenuRem': {
         noteActiveId = ds.id; closeModal(); openReminderModal(); break;
+      }
+      case 'noteMenuMergePick': {
+        const src = findNoteById(ds.id); if (!src) break;
+        const others = (notesData.notes || []).filter(function (x) { return !x.deleted && x.id !== src.id; });
+        openModal(
+          '<div class="row" style="margin-bottom:10px"><div><div class="kicker">Gộp ghi chú</div><h2 style="margin:0;font-size:17px">Gộp "' + esc(src.title || 'Ghi chú') + '" vào ghi chú nào?</h2></div><span class="spacer"></span><button class="btn sm" data-act="closeModal">Đóng</button></div>' +
+          (others.length ? '<div class="note-act-list" style="max-height:320px;overflow-y:auto">' + others.map(function (o) {
+            return '<button type="button" class="note-act-item" data-act="noteMenuMergeDo" data-src="' + esc(src.id) + '" data-dst="' + esc(o.id) + '"><span>📝</span><span style="flex:1;text-align:left"><b>' + esc(o.title || 'Ghi chú chưa đặt tên') + '</b> <span class="small muted">(' + esc(o.folder || 'Chưa phân loại') + ')</span></span></button>';
+          }).join('') + '</div>' : '<div class="small muted">Không có ghi chú nào khác để gộp.</div>')
+        );
+        break;
+      }
+      case 'noteMenuMergeDo': {
+        const src = findNoteById(ds.src);
+        const dst = findNoteById(ds.dst);
+        if (!src || !dst) break;
+        const addBlock = '<hr/><p><b>' + esc(src.title || '') + '</b></p>' + (src.html || '');
+        dst.html = (dst.html || '') + addBlock;
+        dst.updatedAt = Date.now();
+        notesData.notes = notesData.notes.filter(function (x) { return x.id !== src.id; });
+        noteActiveId = dst.id;
+        saveNotesNow(); closeModal(); render();
+        toast('🔗 Đã gộp ghi chú thành công!');
+        break;
+      }
+      case 'folderMenuRename': {
+        const oldName = ds.folder;
+        const newName = (prompt('Đổi tên thư mục "' + oldName + '" thành:', oldName) || '').trim();
+        if (!newName || newName === oldName) break;
+        notesData.folders = (notesData.folders || []).map(function (f) { return f === oldName ? newName : f; });
+        (notesData.notes || []).forEach(function (n) { if (n.folder === oldName) n.folder = newName; });
+        dedupeNoteFolders();
+        if (noteFilter === 'folder:' + oldName) noteFilter = 'folder:' + newName;
+        saveNotesNow(); closeModal(); render();
+        toast('✏️ Đã đổi tên thư mục thành "' + newName + '"');
+        break;
+      }
+      case 'folderMenuMergeDo': {
+        const fromF = ds.from, toF = ds.to;
+        if (!fromF || !toF || fromF === toF) break;
+        (notesData.notes || []).forEach(function (n) { if (n.folder === fromF) n.folder = toF; });
+        notesData.folders = (notesData.folders || []).filter(function (f) { return f !== fromF; });
+        if (noteFilter === 'folder:' + fromF) noteFilter = 'folder:' + toF;
+        saveNotesNow(); closeModal(); render();
+        toast('🔗 Đã gộp thư mục "' + fromF + '" vào "' + toF + '"!');
+        break;
+      }
+      case 'folderMenuDelete': {
+        const f = ds.folder;
+        if (!confirm('Xóa thư mục "' + f + '"? (Các ghi chú bên trong sẽ được giữ lại trong "Cá nhân")')) break;
+        (notesData.notes || []).forEach(function (n) { if (n.folder === f) n.folder = 'Cá nhân'; });
+        notesData.folders = (notesData.folders || []).filter(function (x) { return x !== f; });
+        if (noteFilter === 'folder:' + f) noteFilter = 'all';
+        saveNotesNow(); closeModal(); render();
+        toast('🗑️ Đã xóa thư mục "' + f + '"');
+        break;
       }
       case 'noteMenuMove': {
         const n = findNoteById(ds.id); if (!n) break;
@@ -4827,10 +4979,61 @@
   document.addEventListener('touchend', function () { clearTimeout(noteHoldTimer); }, { passive: true });
   document.addEventListener('touchcancel', function () { clearTimeout(noteHoldTimer); }, { passive: true });
   document.addEventListener('contextmenu', function (e) {
+    const folderEl = e.target.closest('.notes-folder[data-folder]');
+    if (folderEl) {
+      e.preventDefault();
+      openFolderActionMenu(folderEl.dataset.folder);
+      return;
+    }
     const card = e.target.closest('.note-card[data-id]');
     if (!card) return;
     e.preventDefault();
     openNoteActionMenu(card.dataset.id);
+  });
+
+  // Kéo thả ghi chú (.note-card) vào bất kỳ thư mục (.notes-folder) nào!
+  document.addEventListener('dragstart', function (e) {
+    const card = e.target.closest('.note-card[data-id]');
+    if (!card) return;
+    draggedNoteId = card.dataset.id;
+    card.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', draggedNoteId); } catch (err) {}
+    }
+  });
+  document.addEventListener('dragend', function () {
+    draggedNoteId = null;
+    document.querySelectorAll('.note-card.dragging').forEach(function (el) { el.classList.remove('dragging'); });
+    document.querySelectorAll('.notes-folder.drag-over').forEach(function (el) { el.classList.remove('drag-over'); });
+  });
+  document.addEventListener('dragover', function (e) {
+    const folderEl = e.target.closest('.notes-folder[data-folder]');
+    if (!folderEl || !draggedNoteId) return;
+    e.preventDefault();
+    folderEl.classList.add('drag-over');
+  });
+  document.addEventListener('dragleave', function (e) {
+    const folderEl = e.target.closest('.notes-folder[data-folder]');
+    if (folderEl) folderEl.classList.remove('drag-over');
+  });
+  document.addEventListener('drop', function (e) {
+    const folderEl = e.target.closest('.notes-folder[data-folder]');
+    if (!folderEl) return;
+    const nid = draggedNoteId || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
+    folderEl.classList.remove('drag-over');
+    if (!nid) return;
+    e.preventDefault();
+    const targetFolder = folderEl.dataset.folder;
+    const n = findNoteById(nid);
+    if (n && targetFolder) {
+      n.folder = targetFolder;
+      n.updatedAt = Date.now();
+      saveNotesNow();
+      render();
+      toast('📁 Đã kéo ghi chú vào thư mục "' + targetFolder + '"!');
+    }
+    draggedNoteId = null;
   });
 
   boot();
