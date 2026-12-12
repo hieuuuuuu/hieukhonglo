@@ -1364,6 +1364,46 @@ textarea { resize: vertical; min-height: 76px; }
 .sc-preset-card:hover { border-color: var(--accent); background: #FFF7F5; }
 .sc-preset-card.on { border-color: var(--accent); background: #FFF1F2; }
 
+/* SoundCloud 50/50 Split Studio (Left: Search w/ Artwork | Right: Playlists & 1-Tap Channels) */
+.sc-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 960px) { .sc-split-grid { grid-template-columns: 1fr; } }
+.sc-thumb {
+  width: 44px; height: 44px; border-radius: 9px;
+  object-fit: cover; flex-shrink: 0;
+  background: linear-gradient(135deg, #FEE2E2, #FFEDD5);
+  border: 1px solid var(--line);
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--accent-hover); font-size: 16px;
+}
+.sc-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 9px;
+  margin-top: 10px;
+}
+.sc-channel-card {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 10px; border-radius: 12px;
+  background: #FFFFFF; border: 1px solid var(--line);
+  cursor: pointer; transition: border-color 140ms ease, background 140ms ease, transform 100ms ease;
+}
+.sc-channel-card:hover { border-color: var(--accent); background: #FFF7F5; transform: translateY(-1px); }
+.sc-channel-card.on { border-color: var(--accent); background: #FFF1F2; box-shadow: 0 4px 12px rgba(220, 38, 38, 0.12); }
+.sc-pl-box {
+  border: 1px solid var(--line); border-radius: 12px;
+  background: #FFFBF9; padding: 11px 12px; margin-top: 10px;
+}
+.sc-pl-track {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 4px; border-bottom: 1px dashed var(--line);
+}
+.sc-pl-track:last-child { border-bottom: 0; }
+
 /* Home Planned Gym To-Do Card */
 .home-gym-card {
   margin-top: 14px; padding: 14px;
@@ -1757,6 +1797,46 @@ textarea { resize: vertical; min-height: 76px; }
 }
 .sc-preset-card:hover { border-color: var(--accent); background: #FFF7F5; }
 .sc-preset-card.on { border-color: var(--accent); background: #FFF1F2; }
+
+/* SoundCloud 50/50 Split Studio (Left: Search w/ Artwork | Right: Playlists & 1-Tap Channels) */
+.sc-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 960px) { .sc-split-grid { grid-template-columns: 1fr; } }
+.sc-thumb {
+  width: 44px; height: 44px; border-radius: 9px;
+  object-fit: cover; flex-shrink: 0;
+  background: linear-gradient(135deg, #FEE2E2, #FFEDD5);
+  border: 1px solid var(--line);
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--accent-hover); font-size: 16px;
+}
+.sc-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 9px;
+  margin-top: 10px;
+}
+.sc-channel-card {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 10px; border-radius: 12px;
+  background: #FFFFFF; border: 1px solid var(--line);
+  cursor: pointer; transition: border-color 140ms ease, background 140ms ease, transform 100ms ease;
+}
+.sc-channel-card:hover { border-color: var(--accent); background: #FFF7F5; transform: translateY(-1px); }
+.sc-channel-card.on { border-color: var(--accent); background: #FFF1F2; box-shadow: 0 4px 12px rgba(220, 38, 38, 0.12); }
+.sc-pl-box {
+  border: 1px solid var(--line); border-radius: 12px;
+  background: #FFFBF9; padding: 11px 12px; margin-top: 10px;
+}
+.sc-pl-track {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 4px; border-bottom: 1px dashed var(--line);
+}
+.sc-pl-track:last-child { border-bottom: 0; }
 
 /* Home Planned Gym To-Do Card */
 .home-gym-card {

@@ -308,6 +308,23 @@ async function searchDocsSnippets(env, query) {
 }
 
 // ===================== SOUNDCLOUD =====================
+async function fetchScThumb(fullUrl) {
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 1400);
+    const r = await fetch(`https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(fullUrl)}`, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: ctrl.signal,
+    });
+    clearTimeout(t);
+    if (!r.ok) return '';
+    const m = await r.json();
+    return m.thumbnail_url || '';
+  } catch {
+    return '';
+  }
+}
+
 async function searchSoundCloud(query, kind = 'tracks') {
   const q = foldVi(String(query || '').trim());
   if (!q) return [];
@@ -336,10 +353,46 @@ async function searchSoundCloud(query, kind = 'tracks') {
       artist: '@' + parts[0],
       url: fullUrl,
       kind: isSet ? 'playlist' : 'track',
+      thumb: '',
     });
-    if (results.length >= 12) break;
+    if (results.length >= 8) break;
   }
+  // Fetch real SoundCloud artwork thumbnails in parallel (capped at 1.4s so search stays super fast)
+  await Promise.allSettled(results.map(async (item) => {
+    item.thumb = await fetchScThumb(item.url);
+  }));
   return results;
+}
+
+async function fetchScProfileSets(rawUser) {
+  let u = String(rawUser || '').trim().replace(/^@/, '');
+  const mUrl = u.match(/soundcloud\.com\/([^/?#]+)/i);
+  if (mUrl) u = mUrl[1];
+  u = u.replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!u || u.toLowerCase() === 'you') return [];
+  const resp = await fetch(`https://soundcloud.com/${u}/sets`, {
+    headers: { 'User-Agent': 'curl/8.0', 'Accept-Language': 'en-US,en;q=0.9' },
+  });
+  if (!resp.ok) return [];
+  const body = await resp.text();
+  const sets = [];
+  const seen = new Set();
+  const re = /<a[^>]+href="(\/[^"#?]+\/sets\/[^"#?]+)"[^>]*>([^<]+)<\/a>/gi;
+  let m;
+  while ((m = re.exec(body)) !== null) {
+    const href = m[1].trim();
+    const title = m[2].replace(/&amp;/g, '&').replace(/&#x27;/g, "'").replace(/&quot;/g, '"').trim();
+    if (!title || title.length < 2) continue;
+    const fullUrl = 'https://soundcloud.com' + href;
+    if (seen.has(fullUrl)) continue;
+    seen.add(fullUrl);
+    sets.push({ label: title, url: fullUrl, thumb: '' });
+    if (sets.length >= 12) break;
+  }
+  await Promise.allSettled(sets.map(async (item) => {
+    item.thumb = await fetchScThumb(item.url);
+  }));
+  return sets;
 }
 
 async function resolveSoundCloud(rawUrl) {
@@ -373,6 +426,7 @@ async function resolveSoundCloud(rawUrl) {
       embedSrc,
       title: meta.title || '',
       author: meta.author_name || '',
+      thumb: meta.thumbnail_url || '',
     };
   } catch (e) {
     return { valid: false, reason: 'network', url: u, error: `Không kết nối được SoundCloud: ${e.message}` };
@@ -541,6 +595,14 @@ export default {
       }
       if (path === '/api/sc-resolve') {
         return jsonRes(await resolveSoundCloud(url.searchParams.get('url') || ''));
+      }
+      if (path === '/api/sc-profile-sets') {
+        try {
+          const items = await fetchScProfileSets(url.searchParams.get('user') || '');
+          return jsonRes({ ok: true, items });
+        } catch (e) {
+          return jsonRes({ ok: false, items: [], error: e.message });
+        }
       }
     }
 

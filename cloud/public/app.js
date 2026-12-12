@@ -43,6 +43,9 @@
   let scSearchTimer = null;
   let scDockSearchOpen = false;
   let scDockResults = [];
+  let scQueue = { playlistId: null, idx: -1 };
+  let scOpenPlId = null;
+  let scSyncingSets = false;
   let notesData = { folders: [], notes: [] };
   let noteViewMode = 'notes'; // 'notes' | 'diary'
   let diaryData = { entries: {} };
@@ -299,6 +302,8 @@
       S.soundcloud.activeEmbedSrc = '';
       S.soundcloud.activeLabel = '';
     }
+    if (!Array.isArray(S.soundcloud.playlists)) S.soundcloud.playlists = [];
+    if (typeof S.soundcloud.scUsername !== 'string') S.soundcloud.scUsername = '';
     if (!S.soundcloud.mode) S.soundcloud.mode = 'direct';
   }
 
@@ -845,9 +850,11 @@
     render();
     if (serverOK) {
       if (!bootstrapped) refreshSyncMetaSnapshot();
-      applyOutbox();
-      setInterval(applyOutbox, 5000);
-      setInterval(pollMultiDeviceSync, 4000);
+      if (!isCloudHost) {
+        applyOutbox();
+        setInterval(applyOutbox, 5000);
+      }
+      setInterval(pollMultiDeviceSync, 10000);
       document.addEventListener('visibilitychange', function () {
         if (!document.hidden) { pollMultiDeviceSync(); checkLocalNoteReminders(); }
       });
@@ -916,9 +923,26 @@
     }
   }
 
-  function makeSoundCloudEmbedSrc(scUrl) {
+  function makeSoundCloudEmbedSrc(scUrl, autoPlay) {
     return 'https://w.soundcloud.com/player/?url=' + encodeURIComponent(scUrl) +
-      '&color=%23D9532F&auto_play=false&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false&visual=false';
+      '&color=%23D9532F&auto_play=' + (autoPlay ? 'true' : 'false') + '&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false&visual=false';
+  }
+
+  function scThumbHtml(thumb, small) {
+    const sty = small ? ' style="width:34px;height:34px;border-radius:7px;font-size:13px"' : '';
+    if (thumb) {
+      return '<img class="sc-thumb"' + sty + ' loading="lazy" src="' + esc(thumb) + '" alt="" onerror="this.style.display=\'none\'">';
+    }
+    return '<span class="sc-thumb"' + sty + '>♫</span>';
+  }
+
+  function playCustomPlaylistTrack(plId, idx) {
+    ensureSoundCloudState();
+    const pl = (S.soundcloud.playlists || []).filter(function (p) { return p.id === plId; })[0];
+    if (!pl || !pl.tracks || !pl.tracks[idx]) return;
+    const t = pl.tracks[idx];
+    scQueue = { playlistId: plId, idx: idx };
+    loadSoundCloudInput(t.url, 'direct', { keepQueue: true, saveChannel: false, thumb: t.thumb || '', title: t.title || '', autoPlay: true });
   }
 
   function labelFromSCUrl(scUrl) {
@@ -1005,6 +1029,12 @@
       scWidget.bind(window.SC.Widget.Events.FINISH, function () {
         scIsPlaying = false;
         updateScTransportUI();
+        if (scQueue && scQueue.playlistId) {
+          const pl = (S && S.soundcloud && S.soundcloud.playlists || []).filter(function (p) { return p.id === scQueue.playlistId; })[0];
+          if (pl && pl.tracks && scQueue.idx + 1 < pl.tracks.length) {
+            playCustomPlaylistTrack(pl.id, scQueue.idx + 1);
+          }
+        }
       });
     } catch (e) {}
   }
@@ -1086,6 +1116,7 @@
     if (!scDockResults.length) { el.innerHTML = ''; return; }
     el.innerHTML = scDockResults.map(function (item, i) {
       return '<div class="sc-res-item">' +
+        scThumbHtml(item.thumb, true) +
         '<div class="sc-res-main" style="cursor:pointer" data-act="scPlayDockRes" data-idx="' + i + '">' +
           '<div class="sc-res-title">' + esc(item.title) + '</div>' +
           '<div class="sc-res-sub">' + esc(item.artist) + ' · ' + (item.kind === 'playlist' ? 'Playlist' : 'Bài hát') + '</div>' +
@@ -1099,23 +1130,48 @@
     const box = $('#scFocusSearchResults');
     if (!box) return;
     if (scSearching) {
-      box.innerHTML = '<div class="small muted" style="padding:8px 2px">Đang tìm kiếm trên SoundCloud...</div>';
+      box.innerHTML = '<div class="small muted" style="padding:12px 2px">Đang tìm kiếm trên SoundCloud...</div>';
       return;
     }
     if (!scSearchResults.length) {
-      box.innerHTML = scSearchQuery.length >= 2 ? '<div class="small muted" style="padding:8px 2px">Không tìm thấy bài hát phù hợp. Thử từ khóa khác nhé.</div>' : '';
+      box.innerHTML = scSearchQuery.length >= 2
+        ? '<div class="small muted" style="padding:12px 2px">Không tìm thấy bài hát phù hợp. Thử từ khóa khác nhé.</div>'
+        : '<div class="empty small" style="padding:26px 12px">Gõ tên bài hát, ca sĩ hoặc playlist SoundCloud để tìm &amp; nghe ngay.</div>';
       return;
     }
-    box.innerHTML = '<div class="sc-search-results" style="max-height:260px">' + scSearchResults.map(function (item, idx) {
+    box.innerHTML = '<div class="sc-search-results" style="max-height:460px">' + scSearchResults.map(function (item, idx) {
       return '<div class="sc-res-item">' +
+        scThumbHtml(item.thumb, false) +
         '<div class="sc-res-main" style="cursor:pointer" data-act="scPlayFocusRes" data-idx="' + idx + '">' +
           '<div class="sc-res-title">' + esc(item.title) + '</div>' +
           '<div class="sc-res-sub">' + esc(item.artist) + ' · ' + (item.kind === 'playlist' ? 'Playlist' : 'Bài hát') + '</div>' +
         '</div>' +
-        '<button type="button" class="btn sm primary" data-act="scPlayFocusRes" data-idx="' + idx + '">' + ICON.play + ' Phát</button>' +
-        '<button type="button" class="btn sm ghost" data-act="scSaveFocusRes" data-idx="' + idx + '" title="Lưu vào danh sách nhanh">+ Lưu</button>' +
+        '<button type="button" class="btn sm primary" data-act="scPlayFocusRes" data-idx="' + idx + '" title="Phát ngay">' + ICON.play + '</button>' +
+        '<button type="button" class="btn sm" data-act="scOpenAddToPlModal" data-idx="' + idx + '" title="Thêm vào Playlist">+ Playlist</button>' +
+        '<button type="button" class="btn sm ghost" data-act="scSaveFocusRes" data-idx="' + idx + '" title="Lưu thành kênh 1 chạm">★</button>' +
       '</div>';
     }).join('') + '</div>';
+  }
+
+  function openAddToPlaylistModal(idx) {
+    ensureSoundCloudState();
+    const item = scSearchResults[idx];
+    if (!item) return;
+    const pls = S.soundcloud.playlists || [];
+    openModal(
+      '<div class="row" style="margin-bottom:10px"><div><div class="kicker">Thêm vào Playlist</div><h2 style="margin:0;font-size:17px">' + esc(item.title) + '</h2></div><span class="spacer"></span><button class="btn sm" data-act="closeModal">Đóng</button></div>' +
+      (pls.length ? '<div style="display:flex;flex-direction:column;gap:7px;margin-bottom:14px">' + pls.map(function (pl) {
+        const exists = (pl.tracks || []).some(function (t) { return t.url === item.url; });
+        return '<button type="button" class="note-act-item" data-act="scAddTrackToPl" data-pl="' + esc(pl.id) + '" data-idx="' + idx + '">' +
+          '<span>🎵</span><span style="flex:1;text-align:left"><b>' + esc(pl.name) + '</b> <span class="small muted">(' + (pl.tracks ? pl.tracks.length : 0) + ' bài)</span></span>' +
+          (exists ? '<span class="small" style="color:var(--ok);font-weight:700">Đã có ✓</span>' : '<span class="small" style="color:var(--accent);font-weight:700">+ Thêm</span>') +
+        '</button>';
+      }).join('') + '</div>' : '<div class="small muted" style="margin-bottom:12px">Bạn chưa có playlist nào. Tạo nhanh bên dưới nhé!</div>') +
+      '<div class="row">' +
+        '<input type="text" id="scNewPlQuickName" placeholder="Hoặc tạo playlist mới (VD: Nhạc Tập Gym, Cày Đêm...)" />' +
+        '<button type="button" class="btn primary" data-act="scCreatePlAndAdd" data-idx="' + idx + '" style="white-space:nowrap">+ Tạo &amp; Thêm</button>' +
+      '</div>'
+    );
   }
 
   async function runSoundCloudSearch(query, kind, target) {
@@ -1158,8 +1214,10 @@
     }
   }
 
-  async function loadSoundCloudInput(raw, forcedMode) {
+  async function loadSoundCloudInput(raw, forcedMode, opts) {
     ensureSoundCloudState();
+    opts = opts || {};
+    if (!opts.keepQueue) scQueue = { playlistId: null, idx: -1 };
     scError = null;
     const trimmed = String(raw || '').trim();
     if (!trimmed) { toast('Nhập username hoặc dán link SoundCloud trước nhé'); return; }
@@ -1169,7 +1227,8 @@
     const mode = forcedMode || S.soundcloud.mode || 'direct';
     let url = isIframePaste ? trimmed : normalizeSCInput(trimmed, mode);
     let embedSrc = '';
-    let label = isIframePaste ? 'SoundCloud Embed' : labelFromSCUrl(url);
+    let label = opts.title || (isIframePaste ? 'SoundCloud Embed' : labelFromSCUrl(url));
+    let thumb = opts.thumb || '';
 
     // Kiểm tra ngay nếu user dán link riêng tư /you/
     if (!isIframePaste && /soundcloud\.com\/(you(\/|$)|discover|feed|stream)/i.test(url)) {
@@ -1195,20 +1254,30 @@
           if (j.url) url = j.url;
           if (j.embedSrc) embedSrc = j.embedSrc;
           if (j.title) label = j.title;
+          if (j.thumb) thumb = j.thumb;
         }
       } catch (e) {}
+    }
+
+    if (opts.autoPlay) {
+      embedSrc = embedSrc ? embedSrc.replace(/auto_play=false/i, 'auto_play=true') : makeSoundCloudEmbedSrc(url, true);
     }
 
     S.soundcloud.activeUrl = url;
     S.soundcloud.activeEmbedSrc = embedSrc;
     S.soundcloud.activeLabel = label;
-    if (!isIframePaste && !S.soundcloud.saved.some(function (x) { return x.url === url; })) {
-      S.soundcloud.saved.unshift({ label: label, url: url, embedSrc: embedSrc });
-      if (S.soundcloud.saved.length > 8) S.soundcloud.saved = S.soundcloud.saved.slice(0, 8);
+    if (!isIframePaste && opts.saveChannel !== false) {
+      const existing = S.soundcloud.saved.filter(function (x) { return x.url === url; })[0];
+      if (!existing) {
+        S.soundcloud.saved.unshift({ label: label, url: url, embedSrc: embedSrc, thumb: thumb });
+        if (S.soundcloud.saved.length > 16) S.soundcloud.saved = S.soundcloud.saved.slice(0, 16);
+      } else if (thumb && !existing.thumb) {
+        existing.thumb = thumb;
+      }
     }
     save();
     render();
-    toast('Đã mở SoundCloud: ' + label);
+    toast('♫ Đang mở: ' + label);
   }
 
   // ===================== OUTBOX (Antigravity gửi lệnh) =====================
@@ -2223,132 +2292,160 @@
     }).join('');
   }
 
-  function viewSoundCloudCard() {
-    ensureSoundCloudState();
-    const sc = S.soundcloud;
-    let errHtml = '';
-    if (scError) {
-      if (scError.reason === 'private_you_url') {
-        errHtml = '<div class="sc-empty" style="text-align:left;background:var(--bad-soft);border:1px solid #F0C9BC;border-radius:8px;padding:14px 16px;margin-top:12px">' +
-          '<b style="color:var(--bad)">SoundCloud chặn nhúng link riêng tư <code>/you/likes</code></b>' +
-          '<div class="small" style="margin-top:6px">Hãy dùng ô <b>Tìm nhạc SoundCloud</b> bên dưới, hoặc copy link 1 Playlist công khai (<code>soundcloud.com/nick/sets/...</code>), hoặc bấm <b>Mở nick SC (popup)</b>.</div>' +
-        '</div>';
-      } else {
-        errHtml = '<div class="sc-empty" style="background:var(--bad-soft);border:1px solid #F0C9BC;border-radius:8px;padding:12px 16px;margin-top:12px"><b style="color:var(--bad)">' + esc(scError.message || 'Không tải được link SoundCloud này') + '</b></div>';
-      }
-    }
-
-    const searchResHtml = scSearching
-      ? '<div class="small muted" style="padding:10px 2px">Đang tìm kiếm trên SoundCloud...</div>'
-      : (scSearchResults.length ? '<div class="sc-search-results" style="max-height:260px">' + scSearchResults.map(function (item, idx) {
-          return '<div class="sc-res-item">' +
-            '<div class="sc-res-main" style="cursor:pointer" data-act="scPlayFocusRes" data-idx="' + idx + '">' +
-              '<div class="sc-res-title">' + esc(item.title) + '</div>' +
-              '<div class="sc-res-sub">' + esc(item.artist) + ' · ' + (item.kind === 'playlist' ? 'Playlist' : 'Bài hát') + '</div>' +
-            '</div>' +
-            '<button type="button" class="btn sm primary" data-act="scPlayFocusRes" data-idx="' + idx + '">' + ICON.play + ' Phát</button>' +
-            '<button type="button" class="btn sm ghost" data-act="scSaveFocusRes" data-idx="' + idx + '" title="Lưu vào danh sách nhanh">+ Lưu</button>' +
-          '</div>';
-        }).join('') + '</div>' : '');
-
-    return '<div class="card sc-card" style="margin-top:0">' +
-      '<div class="sc-header">' +
-        '<div>' +
-          '<div class="sc-badge">' + ICON.music + ' SOUNDCLOUD STUDIO</div>' +
-          '<h2 style="margin:6px 0 2px">Tìm & điều khiển nhạc SoundCloud</h2>' +
-          '<div class="small muted">Trình phát luôn nổi cố định ở góc phải — chuyển qua lại mọi tab <b>không bao giờ bị load lại hay ngắt nhạc</b>.</div>' +
-        '</div>' +
-        '<div class="row wrap">' +
-          '<button type="button" class="btn sm" data-act="scPopup" title="Mở SoundCloud đăng nhập sẵn">' + ICON.ext + ' Mở nick SC (popup)</button>' +
-        '</div>' +
-      '</div>' +
-
-      // Live Transport Bar (synced with floating player!)
-      (sc.activeUrl ? '<div class="row wrap" style="padding:10px 14px;background:var(--bg);border:1px solid var(--line);border-radius:8px;margin-bottom:12px">' +
-        '<div style="flex:1;min-width:180px">' +
-          '<div class="kicker">Đang phát trên cửa sổ nổi</div>' +
-          '<div id="scStudioNowPlaying" style="font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(scNowTrack || sc.activeLabel || 'SoundCloud') + '</div>' +
-        '</div>' +
-        '<div class="row" style="gap:6px">' +
-          '<button type="button" class="btn sm" data-act="scPrev" title="Bài trước">' + ICON.prev + ' Trước</button>' +
-          '<button type="button" class="btn sm primary" data-act="scTogglePlay" id="scStudioPlayBtn">' + (scIsPlaying ? ICON.pause + ' Tạm dừng' : ICON.play + ' Phát') + '</button>' +
-          '<button type="button" class="btn sm" data-act="scNext" title="Bài tiếp theo">Tiếp ' + ICON.next + '</button>' +
-          '<button type="button" class="btn sm ghost danger" data-act="scStop">Tắt</button>' +
-        '</div>' +
-      '</div>' : '') +
-
-      // Search SoundCloud right inside Tab Học!
-      '<div class="row wrap" style="margin-bottom:10px">' +
-        '<div class="row" style="flex:1;min-width:240px">' +
-          '<input type="text" id="scFocusSearchIn" value="' + esc(scSearchQuery) + '" placeholder="Tìm tên bài hát, ca sĩ hoặc playlist trên SoundCloud (VD: Avicii, Lofi, Đen Vâu...)" data-enter="scFocusSearch" />' +
-          '<select id="scFocusSearchType" style="width:auto">' +
-            '<option value="tracks" ' + (scSearchType === 'tracks' ? 'selected' : '') + '>Bài hát</option>' +
-            '<option value="sets" ' + (scSearchType === 'sets' ? 'selected' : '') + '>Playlist</option>' +
-          '</select>' +
-          '<button type="button" class="btn primary" data-act="scFocusSearch" style="white-space:nowrap">' + ICON.search + ' Tìm nhạc</button>' +
-        '</div>' +
-      '</div>' +
-      '<div id="scFocusSearchResults">' + searchResHtml + '</div>' +
-
-      // Direct URL paste + saved playlist chips
-      '<div class="row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">' +
-        '<input type="text" id="scUrlIn" value="' + esc(sc.activeUrl || '') + '" placeholder="Hoặc dán trực tiếp link playlist / bài hát SoundCloud (soundcloud.com/nick/sets/...)" data-enter="scLoad" />' +
-        '<button type="button" class="btn accent" data-act="scLoad" style="white-space:nowrap">Mở link</button>' +
-      '</div>' +
-      (sc.saved.length ? '<div class="sc-saved">' + sc.saved.map(function (item, idx) {
-        const active = item.url === sc.activeUrl && !scError;
-        return '<span class="sc-chip ' + (active ? 'on' : '') + '">' +
-          '<button type="button" style="border:0;background:transparent;padding:0;font-weight:inherit" data-act="scPick" data-idx="' + idx + '">' + esc(item.label) + '</button>' +
-          '<button type="button" class="sc-chip-x" data-act="scDel" data-idx="' + idx + '" title="Xóa khỏi danh sách">✕</button>' +
-        '</span>';
-      }).join('') + '</div>' : '') +
-      errHtml +
-    '</div>';
-  }
-
-  // ---------- TAB SOUNDCLOUD RIÊNG BIỆT (ĐẦY ĐỦ TÍNH NĂNG) ----------
+  // ---------- TAB SOUNDCLOUD 50/50 SPLIT (TRÁI: TÌM KIẾM CÓ ẢNH BÌA | PHẢI: KÊNH 1 CHẠM & PLAYLIST) ----------
   const SC_QUICK_PRESETS = [
-    { label: 'Lofi Girl · Study Beats', url: 'https://soundcloud.com/lofi_girl', tag: 'Học bài' },
-    { label: 'Chillhop Music', url: 'https://soundcloud.com/chillhopdotcom', tag: 'Tập trung' },
-    { label: 'NCS · Gym & Workout', url: 'https://soundcloud.com/nocopyrightsounds', tag: 'Tập Gym' },
-    { label: 'Monstercat · Energy', url: 'https://soundcloud.com/monstercat', tag: 'Cày đêm' }
+    { label: 'Lofi Girl', url: 'https://soundcloud.com/lofi_girl', tag: 'Học bài' },
+    { label: 'Chillhop', url: 'https://soundcloud.com/chillhopdotcom', tag: 'Tập trung' },
+    { label: 'NCS Gym', url: 'https://soundcloud.com/nocopyrightsounds', tag: 'Tập Gym' },
+    { label: 'Monstercat', url: 'https://soundcloud.com/monstercat', tag: 'Cày đêm' }
   ];
 
   function viewMusic() {
     ensureSoundCloudState();
     const sc = S.soundcloud;
+    const pls = sc.playlists || [];
+
+    let errHtml = '';
+    if (scError) {
+      errHtml = '<div class="small" style="background:var(--bad-soft);border:1px solid #F0C9BC;border-radius:10px;padding:10px 12px;margin-top:10px;color:var(--bad)"><b>' +
+        esc(scError.reason === 'private_you_url' ? 'SoundCloud chặn link riêng tư /you/ — hãy dùng tên nick công khai hoặc link Playlist nhé.' : (scError.message || 'Không tải được link SoundCloud này.')) +
+      '</b></div>';
+    }
+
+    // Top compact Now Playing bar
     const hero = '<section class="sc-studio-hero">' +
-      '<div style="flex:1;min-width:220px">' +
-        '<div class="kicker" style="color:rgba(255,241,242,.9)">SoundCloud Music Studio · Chạy nền xuyên suốt mọi tab</div>' +
-        '<h2 style="margin:4px 0 2px;color:#FFFFFF;font-size:22px">' + esc(scNowTrack || sc.activeLabel || 'Chọn nhạc để bắt đầu phiên học / tập Gym') + '</h2>' +
-        '<div class="small" style="color:rgba(255,241,242,.86)">Trình phát nổi bám mép phải giữ nhạc chạy liên tục không bao giờ load lại khi chuyển tab.</div>' +
+      '<div style="flex:1;min-width:200px">' +
+        '<div class="kicker" style="color:rgba(255,241,242,.88)">Soundcloud</div>' +
+        '<h2 id="scStudioNowPlaying" style="margin:2px 0 0;color:#FFFFFF;font-size:21px">' + esc(scNowTrack || sc.activeLabel || 'Soundcloud') + '</h2>' +
       '</div>' +
-      '<div class="row wrap" style="gap:8px">' +
+      '<div class="row wrap" style="gap:7px">' +
         (sc.activeUrl
-          ? '<button type="button" class="btn sm" style="background:rgba(255,255,255,.18);color:#FFFFFF;border-color:rgba(255,255,255,.3)" data-act="scPrev">' + ICON.prev + ' Trước</button>' +
+          ? '<button type="button" class="btn sm" style="background:rgba(255,255,255,.18);color:#FFFFFF;border-color:rgba(255,255,255,.3)" data-act="scPrev">' + ICON.prev + '</button>' +
             '<button type="button" class="btn sm" style="background:#FFFFFF;color:#B91C1C;font-weight:700" data-act="scTogglePlay" id="scStudioPlayBtn">' + (scIsPlaying ? ICON.pause + ' Tạm dừng' : ICON.play + ' Phát') + '</button>' +
-            '<button type="button" class="btn sm" style="background:rgba(255,255,255,.18);color:#FFFFFF;border-color:rgba(255,255,255,.3)" data-act="scNext">Tiếp ' + ICON.next + '</button>' +
-            '<button type="button" class="btn sm" style="background:rgba(255,255,255,.14);color:#FFFFFF;border-color:rgba(255,255,255,.25)" data-act="restoreDockFromEdge">Mở trình phát</button>'
+            '<button type="button" class="btn sm" style="background:rgba(255,255,255,.18);color:#FFFFFF;border-color:rgba(255,255,255,.3)" data-act="scNext">' + ICON.next + '</button>' +
+            '<button type="button" class="btn sm" style="background:rgba(255,255,255,.14);color:#FFFFFF;border-color:rgba(255,255,255,.25)" data-act="restoreDockFromEdge">Trình phát</button>' +
+            '<button type="button" class="btn sm" style="background:rgba(255,255,255,.12);color:#FFFFFF;border-color:rgba(255,255,255,.22)" data-act="scStop" title="Tắt nhạc">✕</button>'
           : '') +
         '<button type="button" class="btn sm" style="background:rgba(255,255,255,.18);color:#FFFFFF;border-color:rgba(255,255,255,.3)" data-act="scPopup">' + ICON.ext + ' Mở nick SC</button>' +
       '</div>' +
     '</section>';
 
-    const presetsCard = '<div class="card" style="margin-top:16px">' +
-      '<div class="kicker">Gợi ý nhanh · Học bài &amp; Tập Gym</div>' +
-      '<h3 style="margin:2px 0 8px">Kênh nhạc nghe ngay 1 chạm</h3>' +
-      '<div class="sc-preset-grid">' +
-        SC_QUICK_PRESETS.map(function (p, i) {
-          const on = sc.activeUrl === p.url;
-          return '<div class="sc-preset-card ' + (on ? 'on' : '') + '" data-act="scQuickPreset" data-idx="' + i + '">' +
-            '<span class="gym-ex-ico">' + ICON.music + '</span>' +
-            '<div style="min-width:0;flex:1"><div style="font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(p.label) + '</div><div class="small muted">' + esc(p.tag) + '</div></div>' +
+    // LEFT HALF (50%): Tìm kiếm Soundcloud + ảnh đại diện từng bài
+    const searchResHtml = scSearching
+      ? '<div class="small muted" style="padding:12px 2px">Đang tìm kiếm trên SoundCloud...</div>'
+      : (scSearchResults.length ? '<div class="sc-search-results" style="max-height:460px">' + scSearchResults.map(function (item, idx) {
+          return '<div class="sc-res-item">' +
+            scThumbHtml(item.thumb, false) +
+            '<div class="sc-res-main" style="cursor:pointer" data-act="scPlayFocusRes" data-idx="' + idx + '">' +
+              '<div class="sc-res-title">' + esc(item.title) + '</div>' +
+              '<div class="sc-res-sub">' + esc(item.artist) + ' · ' + (item.kind === 'playlist' ? 'Playlist' : 'Bài hát') + '</div>' +
+            '</div>' +
+            '<button type="button" class="btn sm primary" data-act="scPlayFocusRes" data-idx="' + idx + '" title="Phát ngay">' + ICON.play + '</button>' +
+            '<button type="button" class="btn sm" data-act="scOpenAddToPlModal" data-idx="' + idx + '" title="Thêm vào Playlist">+ Playlist</button>' +
+            '<button type="button" class="btn sm ghost" data-act="scSaveFocusRes" data-idx="' + idx + '" title="Lưu thành kênh 1 chạm">★</button>' +
           '</div>';
-        }).join('') +
+        }).join('') + '</div>' : '<div class="empty small" style="padding:26px 12px">Gõ tên bài hát, ca sĩ hoặc playlist SoundCloud để tìm &amp; nghe ngay.</div>');
+
+    const leftCol = '<div class="card">' +
+      '<div class="row" style="margin-bottom:10px">' +
+        '<div><div class="kicker">Tìm kiếm</div><h2 style="margin:2px 0 0;font-size:19px">Soundcloud</h2></div>' +
+      '</div>' +
+      '<div class="row wrap" style="gap:7px;margin-bottom:10px">' +
+        '<input type="text" id="scFocusSearchIn" value="' + esc(scSearchQuery) + '" placeholder="Tìm bài hát, ca sĩ, playlist..." data-enter="scFocusSearch" style="flex:1;min-width:160px" />' +
+        '<select id="scFocusSearchType" style="width:auto">' +
+          '<option value="tracks" ' + (scSearchType === 'tracks' ? 'selected' : '') + '>Bài hát</option>' +
+          '<option value="sets" ' + (scSearchType === 'sets' ? 'selected' : '') + '>Playlist</option>' +
+        '</select>' +
+        '<button type="button" class="btn primary" data-act="scFocusSearch" style="white-space:nowrap">' + ICON.search + ' Tìm</button>' +
+      '</div>' +
+      '<div id="scFocusSearchResults">' + searchResHtml + '</div>' +
+      errHtml +
+    '</div>';
+
+    // RIGHT HALF (50%): Playlist của tôi + Kênh nhạc 1 chạm + Đồng bộ nick SC
+    const channelsHtml = sc.saved.length
+      ? '<div class="sc-channel-grid">' + sc.saved.map(function (item, idx) {
+          const active = item.url === sc.activeUrl && !scError;
+          return '<div class="sc-channel-card ' + (active ? 'on' : '') + '" data-act="scPick" data-idx="' + idx + '">' +
+            scThumbHtml(item.thumb, false) +
+            '<div style="flex:1;min-width:0">' +
+              '<div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(item.label) + '</div>' +
+              '<div class="small muted" style="font-size:11px">' + (active ? '● Đang phát' : 'Bấm để phát') + '</div>' +
+            '</div>' +
+            '<a class="btn sm ghost" href="' + esc(item.url) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Mở trên SoundCloud" style="padding:4px 6px">↗</a>' +
+            '<button type="button" class="btn sm ghost danger" data-act="scDel" data-idx="' + idx + '" onclick="event.stopPropagation()" title="Xóa kênh" style="padding:4px 6px">✕</button>' +
+          '</div>';
+        }).join('') + '</div>'
+      : '<div class="small muted" style="padding:8px 2px">Chưa có kênh nào. Dán link hoặc bấm Đồng bộ nick SC ở trên nhé!</div>';
+
+    const presetsStrip = '<div class="row wrap" style="gap:6px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)">' +
+      '<span class="small muted" style="margin-right:2px">Gợi ý:</span>' +
+      SC_QUICK_PRESETS.map(function (p, i) {
+        return '<button type="button" class="chip" data-act="scQuickPreset" data-idx="' + i + '">' + esc(p.label) + '</button>';
+      }).join('') +
+    '</div>';
+
+    const playlistsHtml = pls.length
+      ? pls.map(function (pl) {
+          const open = scOpenPlId === pl.id;
+          const tracks = pl.tracks || [];
+          return '<div class="sc-pl-box">' +
+            '<div class="row" style="gap:8px;cursor:pointer" data-act="scTogglePlOpen" data-id="' + esc(pl.id) + '">' +
+              '<span style="font-size:16px">' + (open ? '📂' : '🎵') + '</span>' +
+              '<div style="flex:1;min-width:0">' +
+                '<div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(pl.name) + '</div>' +
+                '<div class="small muted">' + tracks.length + ' bài hát</div>' +
+              '</div>' +
+              (tracks.length ? '<button type="button" class="btn sm primary" data-act="scPlayCustomPl" data-id="' + esc(pl.id) + '" onclick="event.stopPropagation()">' + ICON.play + ' Phát</button>' : '') +
+              '<button type="button" class="btn sm ghost danger" data-act="scDelPlaylist" data-id="' + esc(pl.id) + '" onclick="event.stopPropagation()" title="Xóa playlist">✕</button>' +
+            '</div>' +
+            (open ? '<div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">' +
+              (tracks.length ? tracks.map(function (t, ti) {
+                const isCur = scQueue.playlistId === pl.id && scQueue.idx === ti;
+                return '<div class="sc-pl-track" style="' + (isCur ? 'background:#FFF1F2;border-radius:8px;padding:6px 8px' : '') + '">' +
+                  scThumbHtml(t.thumb, true) +
+                  '<div style="flex:1;min-width:0;cursor:pointer" data-act="scPlayCustomTrack" data-id="' + esc(pl.id) + '" data-ti="' + ti + '">' +
+                    '<div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(t.title) + '</div>' +
+                    '<div class="small muted" style="font-size:11px">' + esc(t.artist || 'SoundCloud') + '</div>' +
+                  '</div>' +
+                  '<button type="button" class="btn sm ghost" data-act="scPlayCustomTrack" data-id="' + esc(pl.id) + '" data-ti="' + ti + '" title="Phát">' + ICON.play + '</button>' +
+                  '<a class="btn sm ghost" href="' + esc(t.url) + '" target="_blank" rel="noopener" title="Mở trên SoundCloud" style="padding:4px 6px">↗</a>' +
+                  '<button type="button" class="btn sm ghost danger" data-act="scDelTrackFromPl" data-id="' + esc(pl.id) + '" data-ti="' + ti + '" title="Bỏ khỏi playlist">✕</button>' +
+                '</div>';
+              }).join('') : '<div class="small muted" style="padding:6px 2px">Playlist trống — tìm nhạc bên trái rồi bấm <b>+ Playlist</b> để thêm bài nhé.</div>') +
+            '</div>' : '') +
+          '</div>';
+        }).join('')
+      : '<div class="small muted" style="padding:8px 2px">Chưa có playlist tự tạo. Bấm <b>+ Tạo playlist</b> hoặc bấm <b>+ Playlist</b> ở kết quả tìm kiếm bên trái nhé!</div>';
+
+    const rightCol = '<div style="display:flex;flex-direction:column;gap:14px">' +
+      '<div class="card">' +
+        '<div class="row" style="margin-bottom:8px">' +
+          '<div><div class="kicker">Thư viện cá nhân · Đồng bộ Laptop ↔ ĐT</div><h3 style="margin:2px 0 0">Playlist của tôi</h3></div>' +
+          '<span class="spacer"></span>' +
+          '<button type="button" class="btn sm primary" data-act="scCreatePlaylist">+ Tạo playlist</button>' +
+        '</div>' +
+        playlistsHtml +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="row" style="margin-bottom:8px">' +
+          '<div><div class="kicker">Nghe nhanh</div><h3 style="margin:2px 0 0">Kênh nhạc 1 chạm</h3></div>' +
+        '</div>' +
+        '<div class="row" style="gap:6px;margin-bottom:8px">' +
+          '<input type="text" id="scUrlIn" placeholder="Dán link playlist / bài hát SoundCloud..." data-enter="scLoad" style="flex:1;min-width:140px" />' +
+          '<button type="button" class="btn accent" data-act="scLoad" style="white-space:nowrap">+ Thêm kênh</button>' +
+        '</div>' +
+        '<div class="row" style="gap:6px;margin-bottom:6px">' +
+          '<input type="text" id="scUserSyncIn" value="' + esc(sc.scUsername || '') + '" placeholder="Nick SoundCloud của bạn (VD: hieusy...)" data-enter="scSyncProfileSets" style="flex:1;min-width:140px" />' +
+          '<button type="button" class="btn sm" data-act="scSyncProfileSets" ' + (scSyncingSets ? 'disabled' : '') + ' style="white-space:nowrap">' + (scSyncingSets ? 'Đang kéo...' : '↻ Đồng bộ nick SC') + '</button>' +
+        '</div>' +
+        '<div class="small muted" style="font-size:11.5px;margin-bottom:4px">Tự động kéo toàn bộ playlist công khai từ nick SoundCloud của bạn về làm kênh 1 chạm.</div>' +
+        channelsHtml +
+        presetsStrip +
       '</div>' +
     '</div>';
 
-    return hero + viewSoundCloudCard() + presetsCard;
+    return hero + '<div class="sc-split-grid">' + leftCol + rightCol + '</div>';
   }
 
   function viewFocus() {
@@ -3729,8 +3826,12 @@
         });
         break;
       }
-      // SoundCloud Transport, Search & Floating Dock
+      // SoundCloud Transport, Search, Playlists & Floating Dock
       case 'scPrev': {
+        if (scQueue && scQueue.playlistId && scQueue.idx > 0) {
+          playCustomPlaylistTrack(scQueue.playlistId, scQueue.idx - 1);
+          break;
+        }
         if (scWidget) { try { scWidget.prev(); } catch (e) {} }
         break;
       }
@@ -3739,6 +3840,13 @@
         break;
       }
       case 'scNext': {
+        if (scQueue && scQueue.playlistId) {
+          const pl = (S.soundcloud && S.soundcloud.playlists || []).filter(function (p) { return p.id === scQueue.playlistId; })[0];
+          if (pl && pl.tracks && scQueue.idx + 1 < pl.tracks.length) {
+            playCustomPlaylistTrack(pl.id, scQueue.idx + 1);
+            break;
+          }
+        }
         if (scWidget) { try { scWidget.next(); } catch (e) {} }
         break;
       }
@@ -3776,7 +3884,7 @@
         const item = scDockResults[+ds.idx];
         if (item) {
           scDockSearchOpen = false;
-          loadSoundCloudInput(item.url, 'direct');
+          loadSoundCloudInput(item.url, 'direct', { saveChannel: false, thumb: item.thumb || '', title: item.title || '', autoPlay: true });
         }
         break;
       }
@@ -3788,16 +3896,128 @@
       }
       case 'scPlayFocusRes': {
         const item = scSearchResults[+ds.idx];
-        if (item) loadSoundCloudInput(item.url, 'direct');
+        if (item) loadSoundCloudInput(item.url, 'direct', { saveChannel: false, thumb: item.thumb || '', title: item.title || '', autoPlay: true });
+        break;
+      }
+      case 'scOpenAddToPlModal': {
+        openAddToPlaylistModal(+ds.idx);
+        break;
+      }
+      case 'scCreatePlaylist': {
+        ensureSoundCloudState();
+        const name = (prompt('Tên playlist mới (VD: Nhạc Tập Gym, Cày Đêm, Chill...):') || '').trim();
+        if (!name) break;
+        const pl = { id: L.uid('pl'), name: name, tracks: [] };
+        S.soundcloud.playlists.unshift(pl);
+        scOpenPlId = pl.id;
+        save(); render();
+        toast('🎵 Đã tạo playlist "' + name + '"!');
+        break;
+      }
+      case 'scCreatePlAndAdd': {
+        ensureSoundCloudState();
+        const item = scSearchResults[+ds.idx];
+        const name = (($('#scNewPlQuickName') || {}).value || '').trim();
+        if (!name || !item) { toast('Nhập tên playlist mới trước nhé'); break; }
+        const pl = { id: L.uid('pl'), name: name, tracks: [{ title: item.title, artist: item.artist || '', url: item.url, thumb: item.thumb || '', kind: item.kind || 'track' }] };
+        S.soundcloud.playlists.unshift(pl);
+        scOpenPlId = pl.id;
+        save(); closeModal(); render();
+        toast('🎵 Đã tạo "' + name + '" & thêm bài!');
+        break;
+      }
+      case 'scAddTrackToPl': {
+        ensureSoundCloudState();
+        const item = scSearchResults[+ds.idx];
+        const pl = (S.soundcloud.playlists || []).filter(function (p) { return p.id === ds.pl; })[0];
+        if (!item || !pl) break;
+        if (!Array.isArray(pl.tracks)) pl.tracks = [];
+        if (!pl.tracks.some(function (t) { return t.url === item.url; })) {
+          pl.tracks.push({ title: item.title, artist: item.artist || '', url: item.url, thumb: item.thumb || '', kind: item.kind || 'track' });
+          save();
+          toast('✓ Đã thêm vào "' + pl.name + '"');
+        } else {
+          toast('Bài này đã có trong "' + pl.name + '" rồi!');
+        }
+        scOpenPlId = pl.id;
+        closeModal(); render();
+        break;
+      }
+      case 'scTogglePlOpen': {
+        scOpenPlId = (scOpenPlId === ds.id) ? null : ds.id;
+        render();
+        break;
+      }
+      case 'scPlayCustomPl': {
+        scOpenPlId = ds.id;
+        playCustomPlaylistTrack(ds.id, 0);
+        break;
+      }
+      case 'scPlayCustomTrack': {
+        playCustomPlaylistTrack(ds.id, +ds.ti);
+        break;
+      }
+      case 'scDelTrackFromPl': {
+        ensureSoundCloudState();
+        const pl = (S.soundcloud.playlists || []).filter(function (p) { return p.id === ds.id; })[0];
+        if (pl && pl.tracks) {
+          pl.tracks.splice(+ds.ti, 1);
+          save(); render();
+        }
+        break;
+      }
+      case 'scDelPlaylist': {
+        ensureSoundCloudState();
+        if (confirm('Xóa playlist này?')) {
+          S.soundcloud.playlists = (S.soundcloud.playlists || []).filter(function (p) { return p.id !== ds.id; });
+          if (scOpenPlId === ds.id) scOpenPlId = null;
+          if (scQueue.playlistId === ds.id) scQueue = { playlistId: null, idx: -1 };
+          save(); render();
+        }
+        break;
+      }
+      case 'scSyncProfileSets': {
+        ensureSoundCloudState();
+        const rawUser = (($('#scUserSyncIn') || {}).value || S.soundcloud.scUsername || '').trim();
+        if (!rawUser) { toast('Nhập tên nick SoundCloud hoặc dán link profile của bạn trước nhé'); break; }
+        S.soundcloud.scUsername = rawUser;
+        scSyncingSets = true;
+        render();
+        fetch('/api/sc-profile-sets?user=' + encodeURIComponent(rawUser))
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            scSyncingSets = false;
+            const items = (j && Array.isArray(j.items)) ? j.items : [];
+            let added = 0;
+            items.forEach(function (it) {
+              if (!it || !it.url) return;
+              const ex = S.soundcloud.saved.filter(function (x) { return x.url === it.url; })[0];
+              if (!ex) {
+                S.soundcloud.saved.unshift({ label: it.title || labelFromSCUrl(it.url), url: it.url, thumb: it.thumb || '' });
+                added++;
+              } else if (it.thumb && !ex.thumb) {
+                ex.thumb = it.thumb;
+              }
+            });
+            if (S.soundcloud.saved.length > 20) S.soundcloud.saved = S.soundcloud.saved.slice(0, 20);
+            save(); render();
+            toast(items.length ? ('✓ Đã đồng bộ ' + items.length + ' playlist từ nick @' + (j.user || rawUser) + ' (+' + added + ' mới)!') : ('Không tìm thấy playlist công khai nào ở nick @' + rawUser + '. Hãy kiểm tra lại tên nick hoặc bật Public cho playlist trên SoundCloud nhé.'));
+          })
+          .catch(function () {
+            scSyncingSets = false; render();
+            toast('Không kết nối được tới SoundCloud lúc này');
+          });
         break;
       }
       case 'scSaveFocusRes': {
         ensureSoundCloudState();
         const item = scSearchResults[+ds.idx];
         if (item && !S.soundcloud.saved.some(function (x) { return x.url === item.url; })) {
-          S.soundcloud.saved.unshift({ label: item.title.slice(0, 32), url: item.url });
-          if (S.soundcloud.saved.length > 10) S.soundcloud.saved = S.soundcloud.saved.slice(0, 10);
-          save(); render(); toast('Đã lưu vào danh sách nhạc nhanh');
+          S.soundcloud.saved.unshift({ label: item.title.slice(0, 38), url: item.url, thumb: item.thumb || '' });
+          if (S.soundcloud.saved.length > 16) S.soundcloud.saved = S.soundcloud.saved.slice(0, 16);
+          save(); render(); toast('★ Đã thêm vào Kênh nhạc 1 chạm!');
+        } else if (item) {
+          toast('Bài này đã có trong Kênh nhạc 1 chạm rồi!');
         }
         break;
       }
@@ -3811,13 +4031,15 @@
       }
       case 'scLoad': {
         const inp = $('#scUrlIn');
-        loadSoundCloudInput(inp ? inp.value : '');
+        const val = inp ? inp.value : '';
+        if (inp) inp.value = '';
+        loadSoundCloudInput(val, 'direct', { saveChannel: true, autoPlay: true });
         break;
       }
       case 'scPick': {
         ensureSoundCloudState();
         const item = S.soundcloud.saved[+ds.idx];
-        if (item) loadSoundCloudInput(item.url, 'direct');
+        if (item) loadSoundCloudInput(item.url, 'direct', { saveChannel: false, thumb: item.thumb || '', title: item.label || '', autoPlay: true });
         break;
       }
       case 'scDel': {
@@ -3864,7 +4086,7 @@
       case 'openNoteDiaryMode': noteViewMode = 'diary'; render(); break;
       case 'scQuickPreset': {
         const p = SC_QUICK_PRESETS[+ds.idx];
-        if (p) loadSoundCloudInput(p.url, 'direct');
+        if (p) loadSoundCloudInput(p.url, 'direct', { saveChannel: false, title: p.label, autoPlay: true });
         break;
       }
       case 'planGymToday': {
