@@ -5,7 +5,7 @@
 
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const FALLBACK_MODELS = ['gemini-3.1-flash-lite', 'gemini-3-flash-preview'];
-const MAX_DOC_BYTES = 14 * 1024 * 1024;
+const MAX_DOC_BYTES = 50 * 1024 * 1024;
 const CHUNK_BYTES = 384 * 1024; // ~512KB base64 per D1 row
 
 const DEFAULT_MEMORIES = [
@@ -978,11 +978,38 @@ export default {
           return jsonRes({ ok: false, error: `Không đọc được file bằng Edward: ${e.message}` });
         }
       }
+      if (path === '/api/upload-chunk') {
+        const origName = safeName(url.searchParams.get('name') || 'file');
+        const idx = Math.max(0, parseInt(url.searchParams.get('idx') || '0', 10) || 0);
+        const total = Math.max(1, parseInt(url.searchParams.get('total') || '1', 10) || 1);
+        const totalSize = Math.max(0, parseInt(url.searchParams.get('size') || '0', 10) || 0);
+        if (totalSize > MAX_DOC_BYTES) {
+          return jsonRes({ ok: false, error: 'File vượt quá giới hạn 50MB.' }, 413);
+        }
+        const buf = new Uint8Array(await req.arrayBuffer());
+        const ext = getExt(origName);
+        const mime = MIME[ext] || 'application/octet-stream';
+        if (idx === 0) {
+          await env.DB.prepare('DELETE FROM docs_chunks WHERE name = ?').bind(origName).run();
+        }
+        await env.DB.prepare('INSERT INTO docs_chunks (name, idx, data_b64) VALUES (?, ?, ?)').bind(origName, idx, bytesToBase64(buf)).run();
+        if (idx >= total - 1) {
+          let textContent = '';
+          if (idx === 0 && ['.md', '.txt', '.cpp', '.c', '.h', '.java', '.py', '.json'].includes(ext)) {
+            textContent = new TextDecoder('utf-8', { fatal: false }).decode(buf.subarray(0, 120000));
+          }
+          const now = Date.now();
+          await env.DB.prepare(
+            'INSERT INTO docs_meta (name, size, mime, mtime, text_content) VALUES (?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET size=excluded.size, mime=excluded.mime, mtime=excluded.mtime, text_content=excluded.text_content'
+          ).bind(origName, totalSize || buf.length, mime, now, textContent).run();
+        }
+        return jsonRes({ ok: true, name: origName, idx, total, done: idx >= total - 1 });
+      }
       if (path === '/api/upload') {
         const origName = safeName(url.searchParams.get('name') || 'file');
         const buf = new Uint8Array(await req.arrayBuffer());
         if (buf.length > MAX_DOC_BYTES) {
-          return jsonRes({ error: 'File vượt quá giới hạn 14MB trên Cloud miễn phí.' }, 413);
+          return jsonRes({ ok: false, error: 'File vượt quá giới hạn 50MB trên Cloud.' }, 413);
         }
         const ext = getExt(origName);
         const mime = MIME[ext] || 'application/octet-stream';

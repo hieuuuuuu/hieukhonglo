@@ -2374,21 +2374,48 @@
   }
 
   async function uploadFiles(files) {
-    if (!serverOK) { toast('Chưa chạy server nên chưa upload được'); return; }
+    if (!serverOK) { toast('Chưa kết nối được Cloud nên chưa upload được'); return; }
     const sel = ($('#upSubj') || {}).value || 'auto';
+    const CHUNK = 384 * 1024;
     let n = 0;
     for (const f of files) {
       try {
-        const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
-        const j = await r.json();
-        const sid = sel === 'auto' ? (L.detectSubject(L.fold(j.name)) || 'misc') : sel;
-        S.docs[j.name] = { subject: sid, ts: Date.now(), status: 'added', summary: '', qa: [] };
+        if (f.size > 50 * 1024 * 1024) {
+          toast('File "' + f.name + '" lớn hơn 50MB, hãy nén nhẹ bớt trước nhé!');
+          continue;
+        }
+        let uploadedName = f.name;
+        if (isCloudHost || f.size > 1024 * 1024) {
+          const total = Math.max(1, Math.ceil(f.size / CHUNK));
+          for (let i = 0; i < total; i++) {
+            const slice = f.slice(i * CHUNK, Math.min(f.size, (i + 1) * CHUNK));
+            if (total > 2) toast('Đang tải "' + f.name.slice(0, 22) + '..." ' + Math.round(((i + 1) / total) * 100) + '%');
+            const r = await fetch('/api/upload-chunk?name=' + encodeURIComponent(f.name) + '&idx=' + i + '&total=' + total + '&size=' + f.size, {
+              method: 'POST',
+              body: slice
+            });
+            const j = await r.json().catch(function () { return {}; });
+            if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+            if (j.name) uploadedName = j.name;
+          }
+        } else {
+          const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
+          const j = await r.json().catch(function () { return {}; });
+          if (!r.ok || !j.name) throw new Error(j.error || ('HTTP ' + r.status));
+          uploadedName = j.name;
+        }
+        const sid = sel === 'auto' ? (L.detectSubject(L.fold(uploadedName)) || 'misc') : sel;
+        S.docs[uploadedName] = { subject: sid, ts: Date.now(), status: 'added', summary: '', qa: [] };
         n++;
-      } catch (e) { toast('Upload lỗi: ' + f.name); }
+      } catch (e) {
+        toast('Upload lỗi "' + f.name + '": ' + (e.message || 'Không gửi được'));
+      }
     }
+    const fi = $('#fileIn');
+    if (fi) fi.value = '';
     await loadDocs();
     save(); render();
-    if (n) toast('Đã upload ' + n + ' tài liệu! Bấm vào file để đọc & hỏi AI ngay.');
+    if (n) toast('✓ Đã upload ' + n + ' tài liệu! Bấm vào file để đọc & hỏi AI ngay.');
   }
 
   // ---------- FOCUS (POMODORO + SOUNDCLOUD + STATS) ----------
