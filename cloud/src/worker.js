@@ -14,7 +14,8 @@ const DEFAULT_MEMORIES = [
   "Phong cách giao tiếp ưa thích: thân thiện, gần gũi như anh em cùng học; chia nhỏ ý bằng gạch đầu dòng ngắn gọn, KHÔNG viết đoạn văn dài dòng.",
   "Khi giải thích kiến thức khó hoặc bài giảng: luôn kết hợp ví dụ trực quan dễ tưởng tượng + bản chất học thuật chuẩn xác.",
   "Mục tiêu kì thi cuối kì (11/12 → 22/01): chuẩn bị sớm hơn 1 tháng để học đều 7–8 tiếng/ngày (ngày nghỉ nhiều hơn), tránh ôn dồn 2 tuần cuối kiệt sức.",
-  "Gu âm nhạc lúc học: US-UK (Avicii...), Indie/Rap chill Việt trên SoundCloud (playlist 'us uk uhieu by Hiếu Sỹ')."
+  "Gu âm nhạc lúc học: US-UK (Avicii...), Indie/Rap chill Việt trên SoundCloud (playlist 'us uk uhieu by Hiếu Sỹ').",
+  "Quy tắc lưu Note của Hiếu Sỹ: việc cần làm / lời nhắc (VD: mang quần áo về, mua đồ...) lưu vào thư mục 'To-do list' (tự hiện ở tab Hôm nay, tick xong là tự xóa); còn danh sách cá nhân / podcast / sách / ý tưởng lưu vào thư mục 'Cá nhân'."
 ];
 
 const MIME = {
@@ -219,7 +220,7 @@ function buildSystemPrompt(stateSummary, docSnippets, memories) {
     + '5) Tự động ghi nhớ thông tin cá nhân mới:\n```action\n{"type":"remember","fact":"Người dùng vừa đạt PR mới ở phòng gym..."}\n```\n'
     + '6) Ghi nhận buổi tập Gym (khi người dùng kể vừa tập bài gì, mức tạ kg, số hiệp/reps, giờ tập hay thời lượng — kể cả nhắn lộn xộn/linh tinh, hãy tự bóc tách chính xác từng bài và từng hiệp vào đúng ngày đó):\n```action\n{"type":"log_gym","date":"YYYY-MM-DD","split":"Pull day","startTime":"17:30","durationMin":65,"note":"Cảm nhận ngắn","exercises":[{"name":"Lat Pulldown","sets":[{"kg":65,"reps":10},{"kg":65,"reps":10}]}]}\n```\n'
     + '7) Lên lịch tập Gym vào tab Hôm nay (khi người dùng bảo hôm nay/ngày mai sẽ đi tập gym — để trống "split" để app tự chọn buổi tiếp theo sau buổi gần nhất):\n```action\n{"type":"plan_gym_day","date":"YYYY-MM-DD","split":""}\n```\n'
-    + '8) Tạo Ghi chú / Lời nhắc vào tab Note (khi người dùng bảo ghi chú lại hoặc nhắc giờ làm việc gì đó):\n```action\n{"type":"add_note","title":"Tiêu đề ngắn","body":"Nội dung ghi chú","reminderAt":"YYYY-MM-DDTHH:MM"}\n```\n'
+    + '8) Tạo Ghi chú / Lời nhắc vào tab Note (QUAN TRỌNG: nếu là việc cần làm hoặc lời nhắc như mang quần áo về, mua đồ... BẮT BUỘC đặt "folder":"To-do list" để hiện ở tab Hôm nay & tick xong tự xóa; còn danh sách cá nhân như list podcast, phim, sách, ý tưởng... BẮT BUỘC đặt "folder":"Cá nhân"):\n```action\n{"type":"add_note","folder":"Cá nhân","title":"Tiêu đề ngắn","body":"Nội dung ghi chú","reminderAt":""}\n```\n'
     + '9) Ghi vào Nhật ký (Diary) của ngày hôm nay (khi người dùng nhờ lưu tâm sự vào nhật ký):\n```action\n{"type":"add_diary","date":"YYYY-MM-DD","title":"Tiêu đề ngắn","body":"Nội dung trải lòng","mood":"calm"}\n```\n'
     + 'LƯU Ý: Chỉ thêm khối ```action``` khi thật sự cần thực hiện hành động; đừng bao giờ giải thích về khối action.\n\n'
     + 'TRẠNG THÁI ÔN THI HIỆN TẠI:\n' + (stateSummary || '') + '\n';

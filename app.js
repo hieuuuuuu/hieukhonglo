@@ -795,11 +795,20 @@
         if (b.state && b.state.topics) S = b.state;
         if (b.notes && Array.isArray(b.notes.notes)) {
           notesData = b.notes;
+          let notesChanged = false;
           if (!notesData.foldersClearedV2) {
             notesData.folders = [];
             notesData.foldersClearedV2 = true;
-            saveNotesNow();
+            notesChanged = true;
           }
+          if (!Array.isArray(notesData.folders)) notesData.folders = [];
+          if (!notesData.todoFoldersV3) {
+            if (notesData.folders.indexOf('To-do list') < 0) notesData.folders.unshift('To-do list');
+            if (notesData.folders.indexOf('Cá nhân') < 0) notesData.folders.push('Cá nhân');
+            notesData.todoFoldersV3 = true;
+            notesChanged = true;
+          }
+          if (notesChanged) saveNotesNow();
           if (!noteActiveId) {
             const f = notesData.notes.filter(function (n) { return !n.deleted; })[0];
             if (f) noteActiveId = f.id;
@@ -809,7 +818,14 @@
         if (b.timetable && Array.isArray(b.timetable.entries)) timetable = b.timetable;
         if (b.gym && Array.isArray(b.gym.routines) && b.gym.routines.length) gymData = b.gym;
         if (b.docChats && typeof b.docChats === 'object') docAiMsgs = b.docChats;
-        if (Array.isArray(b.memories)) memories = b.memories;
+        if (Array.isArray(b.memories)) {
+          memories = b.memories;
+          const noteRuleMem = "Quy tắc lưu Note của Hiếu Sỹ: việc cần làm / lời nhắc (VD: mang quần áo về, mua đồ...) lưu vào thư mục 'To-do list' (tự hiện ở tab Hôm nay, tick xong là tự xóa); còn danh sách cá nhân / podcast / sách / ý tưởng lưu vào thư mục 'Cá nhân'.";
+          if (!memories.some(function (m) { return String(m).indexOf('To-do list') >= 0 && String(m).indexOf('Cá nhân') >= 0; })) {
+            memories.push(noteRuleMem);
+            fetch('/api/memory', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: noteRuleMem }) }).catch(function () {});
+          }
+        }
         if (Array.isArray(b.geminiThreads)) {
           gemThreads = b.geminiThreads;
           if (gemThreads.length && !gemActiveId) gemActiveId = gemThreads[0].id;
@@ -1584,6 +1600,33 @@
         }).join('') + '</div></div>';
     }
 
+    // Thẻ Note To-do list & Lời nhắc ngày hôm nay (tick xong tự động xóa note!)
+    const homeTodoNotes = (notesData.notes || []).filter(function (n) {
+      if (!n || n.deleted) return false;
+      const isTodoFolder = String(n.folder || '').trim().toLowerCase() === 'to-do list';
+      const remDate = n.reminderAt ? String(n.reminderAt).slice(0, 10) : '';
+      const isRemDue = remDate && (remDate === viewDate || (viewDate === t0 && remDate <= t0));
+      return isTodoFolder || isRemDue;
+    });
+    rightCol += '<div class="home-gym-card" style="background:linear-gradient(180deg,#FFFBF7,#FFFFFF);border-color:rgba(217,119,6,0.28)">' +
+      '<div class="row wrap" style="margin-bottom:8px">' +
+        '<div><div class="kicker" style="color:#B45309">📝 To-do list &amp; Nhắc nhở từ Note (' + homeTodoNotes.length + ')</div><div class="small muted">Tick xong sẽ tự động xóa ghi chú này</div></div>' +
+        '<span class="spacer"></span>' +
+        '<button type="button" class="btn sm" data-act="quickAddHomeTodo">+ Thêm việc</button>' +
+      '</div>' +
+      (homeTodoNotes.length ? homeTodoNotes.map(function (n) {
+        const sub = stripHtml(n.html);
+        return '<div class="gym-todo-row">' +
+          '<input type="checkbox" data-act="completeHomeNote" data-id="' + esc(n.id) + '" title="Tick hoàn thành (sẽ tự động xóa note này)" />' +
+          '<div style="flex:1;min-width:0;cursor:pointer" data-act="openHomeNote" data-id="' + esc(n.id) + '">' +
+            '<div class="gym-todo-name">' + esc(n.title || 'Ghi chú chưa đặt tên') + '</div>' +
+            (sub ? '<div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(sub) + '</div>' : '') +
+          '</div>' +
+          (n.reminderAt ? '<span class="note-rem-pill ' + (n.reminded ? 'sent' : '') + '">⏰ ' + fmtRemLabel(n.reminderAt) + '</span>' : '<span class="gym-log-sets-badge">To-do list</span>') +
+        '</div>';
+      }).join('') : '<div class="small muted" style="padding:4px 2px">Không còn việc nào trong To-do list / Nhắc nhở.</div>') +
+    '</div>';
+
     // Thẻ To-do Gym tự động khi người dùng lên lịch tập Gym cho ngày đang xem!
     const pg = gymData.planned && gymData.planned[viewDate];
     if (pg && Array.isArray(pg.exercises) && pg.exercises.length) {
@@ -1700,21 +1743,25 @@
       const sid = SUBJ[actObj.subject] ? actObj.subject : 'signal';
       L.addSession(S, { subject: sid, minutes: +actObj.minutes, note: actObj.note || '', date: t0 });
     } else if (actObj.type === 'add_note' && (actObj.title || actObj.body)) {
+      const remAt = String(actObj.reminderAt || '').trim();
+      const folder = String(actObj.folder || (remAt ? 'To-do list' : 'Cá nhân')).trim();
+      if (!Array.isArray(notesData.folders)) notesData.folders = [];
+      if (folder && notesData.folders.indexOf(folder) < 0) notesData.folders.push(folder);
       const n = {
         id: L.uid('n'),
         title: String(actObj.title || 'Ghi chú từ Edward').trim(),
         html: '<p>' + esc(String(actObj.body || '').trim()).replace(/\n/g, '</p><p>') + '</p>',
-        folder: '',
+        folder: folder,
         fav: false,
         pinned: false,
         deleted: false,
-        reminderAt: String(actObj.reminderAt || '').trim(),
+        reminderAt: remAt,
         reminded: false,
         updatedAt: Date.now()
       };
       notesData.notes.unshift(n);
       saveNotesNow();
-      toast('📝 Edward đã lưu ghi chú vào tab Note' + (n.reminderAt ? ' (hẹn ' + fmtRemLabel(n.reminderAt) + ')' : '') + '!');
+      toast('📝 Edward đã lưu vào Note (' + folder + ')' + (n.reminderAt ? ' · hẹn ' + fmtRemLabel(n.reminderAt) : '') + '!');
       return {};
     } else if (actObj.type === 'add_diary' && (actObj.body || actObj.title)) {
       const dIso = actObj.date || t0;
@@ -4134,6 +4181,37 @@
           delete gymData.planned[ds.date];
           saveGymNow(); render();
         }
+        break;
+      }
+      case 'completeHomeNote': {
+        const n = findNoteById(ds.id);
+        if (!n) break;
+        const title = n.title || 'Ghi chú';
+        notesData.notes = (notesData.notes || []).filter(function (x) { return x.id !== ds.id; });
+        if (noteActiveId === ds.id) { noteActiveId = null; noteMobileEditing = false; }
+        saveNotesNow();
+        render();
+        toast('✓ Đã hoàn thành & tự xóa: ' + title);
+        break;
+      }
+      case 'openHomeNote': {
+        tab = 'notes';
+        noteViewMode = 'notes';
+        noteActiveId = ds.id;
+        noteMobileEditing = true;
+        render();
+        break;
+      }
+      case 'quickAddHomeTodo': {
+        const title = (prompt('Việc cần làm (sẽ lưu vào Note → To-do list, tick xong tự xóa):') || '').trim();
+        if (!title) break;
+        if (!Array.isArray(notesData.folders)) notesData.folders = [];
+        if (notesData.folders.indexOf('To-do list') < 0) notesData.folders.unshift('To-do list');
+        const n = { id: L.uid('n'), title: title, html: '', folder: 'To-do list', fav: false, pinned: false, deleted: false, reminderAt: '', reminded: false, updatedAt: Date.now() };
+        notesData.notes.unshift(n);
+        saveNotesNow();
+        render();
+        toast('📝 Đã thêm vào To-do list!');
         break;
       }
       case 'gymCalPrev': gymCalMonth--; if (gymCalMonth < 0) { gymCalMonth = 11; gymCalYear--; } render(); break;
