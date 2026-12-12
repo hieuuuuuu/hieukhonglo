@@ -14,3 +14,15 @@ database_id = "92e5e096-839c-41dd-86fa-e128bc3de21f"
 
 [triggers]
 crons = ["*/5 * * * *"]
+
+[placement]
+mode = "smart"
+
+[durable_objects]
+bindings = [
+  { name = "GEMINI_US", class_name = "GeminiUSProxy" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GeminiUSProxy"]

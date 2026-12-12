@@ -227,7 +227,70 @@ function buildSystemPrompt(stateSummary, docSnippets, memories) {
   return prompt;
 }
 
-async function callGeminiOnce(apiKey, model, systemPrompt, contents, useSearch = false) {
+// Durable Object pinned to US (wnam / enam) so Gemini API NEVER hits Hong Kong (HKG) geo-block!
+export class GeminiUSProxy {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+  }
+  async fetch(request) {
+    try {
+      const { url, payload } = await request.json();
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const text = await resp.text();
+      return new Response(text, {
+        status: resp.status,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      });
+    } catch (e) {
+      return new Response(JSON.stringify({ error: { message: e.message || 'Proxy error' } }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      });
+    }
+  }
+}
+
+async function fetchGeminiViaUS(env, url, payload) {
+  if (env && env.GEMINI_US) {
+    const hints = [
+      ['gemini-us-wnam-v1', 'wnam'],
+      ['gemini-us-enam-v1', 'enam'],
+    ];
+    let lastResp = null;
+    for (const [name, hint] of hints) {
+      try {
+        const id = env.GEMINI_US.idFromName(name);
+        const stub = env.GEMINI_US.get(id, { locationHint: hint });
+        const resp = await stub.fetch('https://gemini-proxy.internal/call', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url, payload }),
+        });
+        if (resp.status === 400) {
+          const cloneTxt = await resp.clone().text();
+          if (/location is not supported/i.test(cloneTxt)) {
+            lastResp = resp;
+            continue;
+          }
+        }
+        return resp;
+      } catch (e) {}
+    }
+    if (lastResp) return lastResp;
+  }
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+async function callGeminiOnce(env, apiKey, model, systemPrompt, contents, useSearch = false) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const genCfg = { temperature: 0.7, maxOutputTokens: 4096 };
   if (model.includes('gemini-3') && !model.includes('lite')) {
@@ -240,11 +303,7 @@ async function callGeminiOnce(apiKey, model, systemPrompt, contents, useSearch =
   };
   if (useSearch) payload.tools = [{ googleSearch: {} }];
 
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  const resp = await fetchGeminiViaUS(env, url, payload);
   if (!resp.ok) {
     const errText = (await resp.text()).slice(0, 280);
     const err = new Error(`HTTP ${resp.status}: ${errText}`);
@@ -259,7 +318,7 @@ async function callGeminiOnce(apiKey, model, systemPrompt, contents, useSearch =
   return text;
 }
 
-async function callGeminiWithFallback(cfg, systemPrompt, history, userMsg) {
+async function callGeminiWithFallback(env, cfg, systemPrompt, history, userMsg) {
   const apiKey = cfg.apiKey;
   const primary = cfg.model || DEFAULT_MODEL;
   const contents = [];
@@ -276,13 +335,13 @@ async function callGeminiWithFallback(cfg, systemPrompt, history, userMsg) {
   for (const m of candidates) {
     if (wantsSearch) {
       try {
-        return [await callGeminiOnce(apiKey, m, systemPrompt, contents, true), m];
+        return [await callGeminiOnce(env, apiKey, m, systemPrompt, contents, true), m];
       } catch (e) {
         lastErr = e;
       }
     }
     try {
-      return [await callGeminiOnce(apiKey, m, systemPrompt, contents, false), m];
+      return [await callGeminiOnce(env, apiKey, m, systemPrompt, contents, false), m];
     } catch (e) {
       lastErr = e;
       if ([404, 429, 500, 503].includes(e.status)) continue;
@@ -673,7 +732,7 @@ export default {
             + 'CHỈ trả về ĐÚNG 1 khối JSON hợp lệ (không markdown, không giải thích thừa) theo mẫu:\n'
             + '{"splits":[{"subject":"signal","topicId":"signal-1","topicName":"Ch.3 Biến đổi Z","minutes":' + totalMin + ',"note":"tóm tắt ngắn"}],"comment":"1 câu khen ngắn gọn thân thiện kiểu bạn thân"}';
           const userMsg = `Tổng thời gian: ${totalMin} phút.\nMô tả của Hiếu Sỹ: "${note}"\nDanh sách môn & chủ đề hiện có:\n${catalog}`;
-          const [raw] = await callGeminiWithFallback(cfg, sys, [], userMsg);
+          const [raw] = await callGeminiWithFallback(env, cfg, sys, [], userMsg);
           const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
           const m = cleaned.match(/\{[\s\S]*\}/);
           const parsed = JSON.parse(m ? m[0] : cleaned);
@@ -691,7 +750,7 @@ export default {
           const mems = (await kvGet(env, 'memory', DEFAULT_MEMORIES)).data;
           const snippets = await searchDocsSnippets(env, msg);
           const sysPrompt = buildSystemPrompt(body.stateSummary || '', snippets, mems);
-          const [reply, usedModel] = await callGeminiWithFallback(cfg, sysPrompt, body.history || [], msg);
+          const [reply, usedModel] = await callGeminiWithFallback(env, cfg, sysPrompt, body.history || [], msg);
           return jsonRes({ ok: true, configured: true, reply, provider: 'gemini', model: usedModel });
         } catch (e) {
           return jsonRes({ ok: false, configured: true, error: `Không gọi được Edward: ${e.message}` });
@@ -709,7 +768,7 @@ export default {
             + '- Trả lời thông minh, sắc bén, tự nhiên (có Google Search cho thông tin mới nhất).\n'
             + '- Chia nhỏ ý gọn gàng, thân thiện, dùng LaTeX chuẩn cho toán học.\n'
             + '- KHÔNG sinh khối ```action``` trừ khi người dùng chủ động bảo ghi nhớ.';
-          const [reply, usedModel] = await callGeminiWithFallback(cfg, quickPrompt, body.history || [], String(body.message || '').trim());
+          const [reply, usedModel] = await callGeminiWithFallback(env, cfg, quickPrompt, body.history || [], String(body.message || '').trim());
           return jsonRes({ ok: true, configured: true, reply, provider: 'gemini', model: usedModel });
         } catch (e) {
           return jsonRes({ ok: false, configured: true, error: `Không gọi được Gemini: ${e.message}` });
@@ -750,7 +809,7 @@ export default {
           let lastErr = null;
           for (const m of candidates) {
             try {
-              const reply = await callGeminiOnce(cfg.apiKey, m, sysPrompt, contents, false);
+              const reply = await callGeminiOnce(env, cfg.apiKey, m, sysPrompt, contents, false);
               return jsonRes({ ok: true, reply, model: m });
             } catch (e) { lastErr = e; }
           }
