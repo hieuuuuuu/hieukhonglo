@@ -766,6 +766,17 @@ export default {
           headers: { 'Content-Type': meta.mime || 'application/octet-stream', 'Cache-Control': 'private, max-age=3600' },
         });
       }
+      if (path === '/api/exams-meta') {
+        const meta = (await kvGet(env, 'exams_meta', { courses: {} })).data || { courses: {} };
+        const prog = (await kvGet(env, 'exams_progress', { stats: {}, history: [] })).data || { stats: {}, history: [] };
+        return jsonRes({ ok: true, meta, progress: prog });
+      }
+      if (path === '/api/exams-course') {
+        const sid = String(url.searchParams.get('sid') || '').replace(/[^a-z0-9_-]/gi, '');
+        if (!sid) return jsonRes({ ok: false, error: 'Thiếu mã môn' }, 400);
+        const data = (await kvGet(env, 'exams_' + sid, { docs: [], questions: [] })).data || { docs: [], questions: [] };
+        return jsonRes({ ok: true, sid, docs: data.docs || [], questions: data.questions || [] });
+      }
       if (path === '/api/push-public-key') {
         const vapid = await getOrCreateVapidKeys(env);
         const subs = (await kvGet(env, 'push_subs', [])).data || [];
@@ -794,6 +805,29 @@ export default {
 
     // 4. POST routes
     if (req.method === 'POST') {
+      if (path === '/api/exams-import') {
+        const body = await req.json();
+        const sid = String(body.sid || '').replace(/[^a-z0-9_-]/gi, '');
+        if (!sid) return jsonRes({ ok: false, error: 'Thiếu mã môn (sid)' }, 400);
+        const docs = Array.isArray(body.docs) ? body.docs : [];
+        const questions = Array.isArray(body.questions) ? body.questions : [];
+        await kvSet(env, 'exams_' + sid, { docs, questions, updatedAt: Date.now() });
+        const meta = (await kvGet(env, 'exams_meta', { courses: {} })).data || { courses: {} };
+        if (!meta.courses) meta.courses = {};
+        meta.courses[sid] = {
+          docCount: docs.length,
+          questionCount: questions.length,
+          docs: docs.map((d) => ({ id: d.id, title: d.title, semester: d.semester || '', exam_type: d.exam_type || '', question_count: d.question_count || 0 })),
+          updatedAt: Date.now(),
+        };
+        await kvSet(env, 'exams_meta', meta);
+        return jsonRes({ ok: true, sid, docCount: docs.length, questionCount: questions.length });
+      }
+      if (path === '/api/exams-progress') {
+        const body = await req.json();
+        await kvSet(env, 'exams_progress', body || { stats: {}, history: [] });
+        return jsonRes({ ok: true });
+      }
       if (path === '/api/state') { await kvSet(env, 'state', await req.json()); return jsonRes({ ok: true }); }
       if (path === '/api/notes') {
         const incoming = await req.json();

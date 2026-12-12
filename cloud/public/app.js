@@ -154,6 +154,21 @@
   let docAiMsgs = {};
   let docAiThinking = false;
   let docFiles = [];
+  // Exam Bank (Đề thi) — lazy-loaded per subject for instant 0ms app boot!
+  let examMeta = { courses: {} };
+  let examMetaLoaded = false;
+  let examLoadingCourse = false;
+  let examCourseCache = {};
+  let examProgress = { stats: {}, history: [] };
+  let examSubj = 'signal';
+  let examMode = 'real'; // 'real' | 'mix' | 'flash' | 'bank'
+  let examActive = null;
+  let examFlashIdx = 0;
+  let examFlashShown = false;
+  let examBankQuery = '';
+  let examBankFilter = 'all';
+  let examBankDocId = '';
+  let examBankRevealed = {};
   let statRange = 'week';
   const openSubj = {};
   let timer = loadTimer();
@@ -774,7 +789,7 @@
       if (qTab === 'diary') { tab = 'notes'; noteViewMode = 'diary'; }
       else if (qTab === 'progress') { tab = 'focus'; }
       else if (qTab === 'quick') { tab = 'chat'; }
-      else if (qTab && ['home', 'chat', 'docs', 'focus', 'music', 'notes', 'gym'].indexOf(qTab) >= 0) tab = qTab;
+      else if (qTab && ['home', 'chat', 'docs', 'exams', 'focus', 'music', 'notes', 'gym'].indexOf(qTab) >= 0) tab = qTab;
     } catch (e) {}
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(function () {});
@@ -1451,18 +1466,342 @@
     if (tab === 'home') v.innerHTML = viewHome();
     else if (tab === 'chat') { v.innerHTML = viewChat(); scrollChat(); }
     else if (tab === 'docs') v.innerHTML = viewDocs();
+    else if (tab === 'exams') v.innerHTML = viewExams();
     else if (tab === 'focus') { v.innerHTML = viewFocus(); tick(true); }
     else if (tab === 'music') { v.innerHTML = viewMusic(); }
     else if (tab === 'notes') { v.innerHTML = viewNotes(); }
     else if (tab === 'gym') { v.innerHTML = viewGym(); }
     // Sync Android bottom navigation active state
-    const extraTabs = ['gym', 'music', 'docs'];
+    const extraTabs = ['exams', 'gym', 'music', 'docs'];
     document.querySelectorAll('[data-mtab]').forEach(function (b) {
       b.classList.toggle('active', b.dataset.mtab === tab);
     });
     const moreBtn = $('#mnavMoreBtn');
     if (moreBtn) moreBtn.classList.toggle('active', extraTabs.indexOf(tab) >= 0);
     syncSoundCloudHost();
+  }
+
+  // ---------- TAB ĐỀ THI (NGÂN HÀNG ĐỀ THẬT · THI THỬ · LUYỆN TRỘN · FLASHCARD) ----------
+  const EXAM_EXPORT_SNIPPET = "(async()=>{const M={51:'signal',32:'oop',22:'ca',40:'algo'},out={courses:{}};for(const[cid,sid]of Object.entries(M)){console.log('Đang tải '+sid+'...');const dr=await fetch('/api/documents?course_id='+cid).then(r=>r.json());const docs=(Array.isArray(dr)?dr:(dr.items||dr.documents||[])).map(d=>({id:d.id,title:d.title||d.name||('Đề '+d.id),semester:d.semester||'',exam_type:d.exam_type||'',question_count:d.question_count||0}));let qs=[],off=0;while(true){const qr=await fetch('/api/questions?course_id='+cid+'&offset='+off+'&limit=100').then(r=>r.json());const items=qr.items||[];qs.push(...items.map(q=>({id:q.id,document_id:q.document_id,number:q.number,label:q.label||('Câu '+(q.number||'')),qtype:q.qtype||'',stem_md:q.stem_md||'',parts:q.parts||null,options:q.options||null,correct_option_ids:q.correct_option_ids||[],answer_md:q.answer_md||'',topics:q.topics||[]})));if(items.length<100)break;off+=100;}out.courses[sid]={docs,questions:qs};}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/json'}));a.download='hieusy_exams_4courses.json';a.click();console.log('XONG! Đã tải file hieusy_exams_4courses.json');})();";
+
+  async function ensureExamDataLoaded(sid) {
+    if (!serverOK) return;
+    if (!examMetaLoaded) {
+      examLoadingCourse = true;
+      try {
+        const r = await fetch('/api/exams-meta');
+        if (r.ok) {
+          const j = await r.json();
+          if (j.meta) examMeta = j.meta;
+          if (j.progress) examProgress = j.progress;
+          examMetaLoaded = true;
+        }
+      } catch (e) {}
+    }
+    const targetSid = sid || examSubj;
+    if (targetSid && !examCourseCache[targetSid]) {
+      examLoadingCourse = true;
+      render();
+      try {
+        const r = await fetch('/api/exams-course?sid=' + encodeURIComponent(targetSid));
+        if (r.ok) {
+          const j = await r.json();
+          examCourseCache[targetSid] = { docs: j.docs || [], questions: j.questions || [] };
+        }
+      } catch (e) {}
+    }
+    examLoadingCourse = false;
+    if (tab === 'exams') render();
+  }
+
+  function saveExamProgressNow() {
+    if (!serverOK) return;
+    fetch('/api/exams-progress', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(examProgress)
+    }).catch(function () {});
+  }
+
+  async function importExamJsonFile(file) {
+    if (!file) return;
+    try {
+      toast('Đang đọc file ' + file.name + '...');
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const courses = (parsed && parsed.courses) ? parsed.courses : {};
+      const keys = Object.keys(courses);
+      if (!keys.length) { toast('File JSON không đúng định dạng đề thi!'); return; }
+      let totalQ = 0;
+      for (let i = 0; i < keys.length; i++) {
+        const sid = keys[i];
+        const c = courses[sid] || {};
+        const qs = Array.isArray(c.questions) ? c.questions : [];
+        const ds = Array.isArray(c.docs) ? c.docs : [];
+        toast('Đang đẩy lên Cloud: ' + (SUBJ[sid] ? SUBJ[sid].short : sid) + ' (' + qs.length + ' câu)...');
+        const r = await fetch('/api/exams-import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sid: sid, docs: ds, questions: qs })
+        });
+        if (!r.ok) throw new Error('Lỗi lưu môn ' + sid);
+        examCourseCache[sid] = { docs: ds, questions: qs };
+        totalQ += qs.length;
+      }
+      examMetaLoaded = false;
+      await ensureExamDataLoaded(examSubj);
+      closeModal();
+      toast('✓ Đã nhập thành công ' + totalQ + ' câu hỏi lên Cloud (đồng bộ cả Honor)!');
+    } catch (e) {
+      toast('Lỗi nhập file đề: ' + (e.message || 'File không hợp lệ'));
+    }
+  }
+
+  function openExamImportModal() {
+    openModal(
+      '<div class="row" style="margin-bottom:10px"><div><div class="kicker">Đồng bộ ngân hàng đề thi vào Cloud</div><h2 style="margin:0;font-size:18px">Nhập 1,731 câu hỏi từ dodangchien.id.vn</h2></div><span class="spacer"></span><button class="btn sm" data-act="closeModal">Đóng</button></div>' +
+      '<div class="small" style="line-height:1.6;margin-bottom:12px">' +
+        '<b>Bước 1:</b> Mở tab <b>dodangchien.id.vn</b> (đang đăng nhập sẵn trên Chrome) → bấm <b>F12</b> → chọn tab <b>Console</b>.<br>' +
+        '<b>Bước 2:</b> Bấm nút <b>Copy lệnh kéo đề</b> bên dưới → dán vào Console → bấm <b>Enter</b> (chờ 3 giây nó tự tải file <code>hieusy_exams_4courses.json</code> về máy).<br>' +
+        '<b>Bước 3:</b> Bấm nút <b>Chọn file .json</b> bên dưới để nạp thẳng vào Study Studio (lưu vĩnh viễn trên Cloud, dùng cả trên điện thoại Honor!).' +
+      '</div>' +
+      '<div class="row wrap" style="gap:8px">' +
+        '<button type="button" class="btn accent" data-act="examCopySnippet">📋 Copy lệnh kéo đề (4 môn IT)</button>' +
+        '<button type="button" class="btn primary" data-act="examPickJson">📥 Chọn file hieusy_exams_4courses.json</button>' +
+        '<input type="file" id="examJsonIn" accept=".json,application/json" style="display:none" />' +
+      '</div>'
+    );
+  }
+
+  function isMcqQuestion(q) {
+    return q && Array.isArray(q.options) && q.options.length >= 2;
+  }
+
+  function renderExamQuestionCard(q, idx, opts) {
+    opts = opts || {};
+    const qid = String(q.id || idx);
+    const isMcq = isMcqQuestion(q);
+    const sel = opts.selectedOpt;
+    const submitted = !!opts.submitted;
+    const showAns = submitted || !!opts.revealed;
+    const correctIds = Array.isArray(q.correct_option_ids) ? q.correct_option_ids.map(String) : [];
+
+    let bodyHtml = '<div class="small" style="line-height:1.65;margin-top:8px">' + md(q.stem_md || '') + '</div>';
+    if (Array.isArray(q.parts) && q.parts.length) {
+      bodyHtml += '<div style="margin-top:6px;padding-left:10px;border-left:2px solid var(--line)">' + q.parts.map(function (pt) {
+        return '<div class="small" style="margin:4px 0">' + md(typeof pt === 'string' ? pt : ((pt.label ? '**' + pt.label + '** ' : '') + (pt.text || pt.stem_md || ''))) + '</div>';
+      }).join('') + '</div>';
+    }
+
+    let optsHtml = '';
+    if (isMcq) {
+      optsHtml = '<div style="margin-top:8px">' + q.options.map(function (o, oi) {
+        const oid = String(o.id != null ? o.id : (o.label || oi));
+        const label = o.label || String.fromCharCode(65 + oi);
+        const text = o.text_md || o.text || o.content || '';
+        const isSel = sel != null && String(sel) === oid;
+        const isRight = correctIds.indexOf(oid) >= 0;
+        let cls = 'exam-opt';
+        if (showAns && isRight) cls += ' ok';
+        else if (showAns && isSel && !isRight) cls += ' bad';
+        else if (isSel) cls += ' sel';
+        return '<button type="button" class="' + cls + '" ' + (opts.interactive ? ('data-act="examPickOpt" data-qi="' + idx + '" data-oid="' + esc(oid) + '"') : '') + '>' +
+          '<b style="min-width:22px">' + esc(label) + '.</b>' +
+          '<span style="flex:1">' + mdInline(text) + '</span>' +
+          (showAns && isRight ? '<span style="color:#15803D;font-weight:700">✓</span>' : '') +
+        '</button>';
+      }).join('') + '</div>';
+    }
+
+    const ansHtml = showAns
+      ? '<div class="exam-ans-box">' +
+          '<div class="kicker" style="color:#C2410C;margin-bottom:4px">Đáp án &amp; Lời giải tham khảo</div>' +
+          (q.answer_md ? md(q.answer_md) : '<div class="small muted">Câu này chưa có lời giải chi tiết — bấm <b>✦ Hỏi Edward</b> để Edward giải ngay!</div>') +
+        '</div>'
+      : '';
+
+    const st = (examProgress.stats && examProgress.stats[qid]) || {};
+    const statusBadge = st.wrong > 0 ? '<span class="gym-mtag" style="background:#FEE2E2;color:#B91C1C">Hay sai (' + st.wrong + ')</span>'
+      : (st.right > 0 ? '<span class="gym-mtag" style="background:var(--ok-soft);color:var(--ok)">Đã làm ✓</span>' : '');
+
+    return '<div class="exam-q-card">' +
+      '<div class="row wrap" style="gap:6px">' +
+        '<b>' + esc(q.label || ('Câu ' + (idx + 1))) + '</b>' +
+        '<span class="gym-log-sets-badge">' + esc(isMcq ? 'Trắc nghiệm' : (q.qtype || 'Tự luận')) + '</span>' +
+        statusBadge +
+        '<span class="spacer"></span>' +
+        (!submitted && !opts.hideRevealBtn ? '<button type="button" class="btn sm ghost" data-act="' + (opts.revealAct || 'examBankToggleAns') + '" data-qid="' + esc(qid) + '" data-qi="' + idx + '">' + (showAns ? 'Ẩn đáp án' : '👁 Hiện đáp án') + '</button>' : '') +
+        '<button type="button" class="btn sm" data-act="examAskEdward" data-sid="' + esc(opts.sid || examSubj) + '" data-qid="' + esc(qid) + '">✦ Hỏi Edward</button>' +
+      '</div>' +
+      bodyHtml + optsHtml + ansHtml +
+    '</div>';
+  }
+
+  function viewExams() {
+    if (!examMetaLoaded && serverOK) {
+      setTimeout(function () { ensureExamDataLoaded(examSubj); }, 0);
+    }
+
+    // Đang trong phiên làm đề thi bấm giờ
+    if (examActive) {
+      const qs = examActive.questions || [];
+      const ansCount = Object.keys(examActive.answers || {}).length;
+      let scoreHtml = '';
+      if (examActive.submitted) {
+        let mcqTotal = 0, mcqRight = 0;
+        qs.forEach(function (q, i) {
+          if (!isMcqQuestion(q)) return;
+          mcqTotal++;
+          const sel = examActive.answers[i];
+          const cor = (q.correct_option_ids || []).map(String);
+          if (sel != null && cor.indexOf(String(sel)) >= 0) mcqRight++;
+        });
+        scoreHtml = '<span style="background:#FFFFFF;color:#B91C1C;padding:4px 12px;border-radius:99px;font-weight:700;font-size:13.5px">Kết quả trắc nghiệm: ' + mcqRight + '/' + mcqTotal + (mcqTotal ? ' (' + Math.round(mcqRight * 100 / mcqTotal) + '%)' : '') + '</span>';
+      }
+      const bar = '<div class="exam-live-bar">' +
+        '<div style="flex:1;min-width:180px">' +
+          '<div style="font-size:11px;opacity:.85;text-transform:uppercase;font-weight:700">Đang làm bài thi · ' + ansCount + '/' + qs.length + ' câu đã chọn</div>' +
+          '<div style="font-size:17px;font-weight:700">' + esc(examActive.title) + '</div>' +
+        '</div>' +
+        scoreHtml +
+        (!examActive.submitted
+          ? '<button type="button" class="btn sm" style="background:#FFFFFF;color:#B91C1C;font-weight:700" data-act="examSubmit">✓ Nộp bài &amp; Chấm điểm</button>'
+          : '<button type="button" class="btn sm" style="background:#FFFFFF;color:#B91C1C;font-weight:700" data-act="examRetry">↻ Làm lại đề này</button>') +
+        '<button type="button" class="btn sm" style="background:rgba(255,255,255,.16);color:#FFFFFF;border-color:rgba(255,255,255,.3)" data-act="examExit">← Thoát</button>' +
+      '</div>';
+
+      return bar + qs.map(function (q, i) {
+        return renderExamQuestionCard(q, i, {
+          sid: examActive.sid,
+          interactive: !examActive.submitted,
+          selectedOpt: examActive.answers[i],
+          submitted: examActive.submitted,
+          revealed: !!examActive.revealed[i],
+          revealAct: 'examLiveToggleAns'
+        });
+      }).join('');
+    }
+
+    const coursesMeta = (examMeta && examMeta.courses) || {};
+    const subjPills = L.SUBJECTS.map(function (s) {
+      const m = coursesMeta[s.id];
+      const cnt = m ? m.questionCount : 0;
+      return '<button type="button" class="btn sm ' + (examSubj === s.id ? 'primary' : '') + '" data-act="examSetSubj" data-sid="' + s.id + '">' + esc(s.short) + (cnt ? ' (' + cnt + ')' : '') + '</button>';
+    }).join('');
+
+    const curCache = examCourseCache[examSubj] || { docs: [], questions: [] };
+    const docs = curCache.docs || [];
+    const questions = curCache.questions || [];
+
+    const head = '<div class="card" style="margin-bottom:14px">' +
+      '<div class="row wrap" style="gap:8px;margin-bottom:10px">' +
+        '<div><div class="kicker">Kho Đề Cũ &amp; Luyện Thi</div><h2 style="margin:2px 0 0">Đề thi các môn</h2></div>' +
+        '<span class="spacer"></span>' +
+        '<button type="button" class="btn sm primary" data-act="openExamImport">📥 Nhập dữ liệu đề (.json)</button>' +
+      '</div>' +
+      '<div class="row wrap" style="gap:6px">' + subjPills + '</div>' +
+      '<div class="exam-mode-grid">' +
+        '<button type="button" class="exam-mode-card ' + (examMode === 'real' ? 'on' : '') + '" data-act="examSetMode" data-m="real"><b>📝 Làm lại đề thật</b><span>Chọn đúng đề thi cũ từng kỳ, chấm điểm tự động.</span></button>' +
+        '<button type="button" class="exam-mode-card ' + (examMode === 'mix' ? 'on' : '') + '" data-act="examSetMode" data-m="mix"><b>🎲 Luyện trộn thông minh</b><span>Trộn ngẫu nhiên câu từ nhiều đề, ưu tiên câu hay sai.</span></button>' +
+        '<button type="button" class="exam-mode-card ' + (examMode === 'flash' ? 'on' : '') + '" data-act="examSetMode" data-m="flash"><b>⚡ Thẻ ghi nhớ</b><span>Lật từng câu một, hiện đáp án rồi tự đánh dấu Đã nhớ.</span></button>' +
+        '<button type="button" class="exam-mode-card ' + (examMode === 'bank' ? 'on' : '') + '" data-act="examSetMode" data-m="bank"><b>🔎 Ngân hàng câu hỏi</b><span>Tra cứu nhanh toàn bộ câu hỏi, đáp án &amp; hỏi Edward.</span></button>' +
+      '</div>' +
+    '</div>';
+
+    if (examLoadingCourse) {
+      return head + '<div class="card empty">Đang tải ngân hàng đề môn ' + esc((SUBJ[examSubj] || {}).name || examSubj) + '...</div>';
+    }
+
+    if (!questions.length) {
+      return head + '<div class="card empty" style="padding:32px 18px">' +
+        '<div style="font-size:17px;font-weight:700;margin-bottom:6px">Môn ' + esc((SUBJ[examSubj] || {}).name || examSubj) + ' chưa có dữ liệu đề thi</div>' +
+        '<div class="small muted" style="max-width:500px;margin:0 auto 14px">Bấm nút <b>📥 Nhập dữ liệu đề (.json)</b> để nạp trọn bộ <b>1,731 câu hỏi &amp; 77 đề thi thật</b> của 4 môn IT (Signal, OOP, CA, Thuật toán) từ trang dodangchien.id.vn lên Cloud!</div>' +
+        '<button type="button" class="btn primary" data-act="openExamImport">📥 Nhập ngay 1,731 câu hỏi</button>' +
+      '</div>';
+    }
+
+    let body = '';
+    if (examMode === 'real') {
+      body = '<div class="card"><div class="row" style="margin-bottom:8px"><div><div class="kicker">' + docs.length + ' đề thi thật · ' + questions.length + ' câu hỏi</div><h3 style="margin:2px 0 0">Chọn đề để làm ngay</h3></div></div>' +
+        '<div class="exam-doc-grid">' + docs.map(function (d) {
+          const dqs = questions.filter(function (q) { return String(q.document_id) === String(d.id); });
+          return '<div class="exam-doc-card">' +
+            '<div style="font-weight:700;font-size:14px;line-height:1.35">' + esc(d.title) + '</div>' +
+            '<div class="small muted">' + (dqs.length || d.question_count || 0) + ' câu hỏi' + (d.semester ? ' · Kỳ ' + esc(d.semester) : '') + '</div>' +
+            '<div class="row" style="gap:6px;margin-top:auto">' +
+              '<button type="button" class="btn sm primary" data-act="examStartDoc" data-id="' + esc(d.id) + '">▶ Làm đề này</button>' +
+              '<button type="button" class="btn sm" data-act="examViewDocBank" data-id="' + esc(d.id) + '">Xem đáp án</button>' +
+            '</div>' +
+          '</div>';
+        }).join('') + '</div></div>';
+    } else if (examMode === 'mix') {
+      const wrongCnt = questions.filter(function (q) { const st = examProgress.stats && examProgress.stats[String(q.id)]; return st && st.wrong > 0; }).length;
+      body = '<div class="card" style="text-align:center;padding:26px 18px">' +
+        '<div class="kicker">Luyện trộn ngẫu nhiên · ' + questions.length + ' câu sẵn có (' + wrongCnt + ' câu hay sai)</div>' +
+        '<h3 style="margin:4px 0 14px">Chọn số câu muốn luyện ngay</h3>' +
+        '<div class="row wrap" style="justify-content:center;gap:10px">' +
+          '<button type="button" class="btn primary" data-act="examStartMix" data-n="10">🎲 10 câu nhanh</button>' +
+          '<button type="button" class="btn primary" data-act="examStartMix" data-n="20">🎲 20 câu chuẩn</button>' +
+          '<button type="button" class="btn primary" data-act="examStartMix" data-n="40">🔥 40 câu full đề</button>' +
+          (wrongCnt ? '<button type="button" class="btn accent" data-act="examStartWrong">🎯 Ôn lại ' + wrongCnt + ' câu hay sai</button>' : '') +
+        '</div>' +
+      '</div>';
+    } else if (examMode === 'flash') {
+      const q = questions[examFlashIdx % questions.length];
+      body = '<div class="card">' +
+        '<div class="row wrap" style="margin-bottom:10px">' +
+          '<span class="kicker">Thẻ ' + ((examFlashIdx % questions.length) + 1) + ' / ' + questions.length + '</span>' +
+          '<span class="spacer"></span>' +
+          '<button type="button" class="btn sm" data-act="examFlashPrev">‹ Trước</button>' +
+          '<button type="button" class="btn sm" data-act="examFlashRand">🎲 Ngẫu nhiên</button>' +
+          '<button type="button" class="btn sm" data-act="examFlashNext">Tiếp ›</button>' +
+        '</div>' +
+        renderExamQuestionCard(q, examFlashIdx % questions.length, { sid: examSubj, revealed: examFlashShown, hideRevealBtn: true }) +
+        '<div class="row wrap" style="justify-content:center;gap:10px;margin-top:8px">' +
+          (!examFlashShown
+            ? '<button type="button" class="btn primary" data-act="examFlashFlip">👁 Lật xem đáp án &amp; lời giải</button>'
+            : '<button type="button" class="btn ghost danger" data-act="examFlashMark" data-ok="0" data-qid="' + esc(q.id) + '">✕ Chưa nhớ (ôn lại)</button>' +
+              '<button type="button" class="btn primary" style="background:var(--ok);border-color:var(--ok)" data-act="examFlashMark" data-ok="1" data-qid="' + esc(q.id) + '">✓ Đã nhớ · Thẻ tiếp</button>') +
+        '</div>' +
+      '</div>';
+    } else {
+      const qLow = L.fold(examBankQuery.trim());
+      const filtered = questions.filter(function (q) {
+        if (examBankDocId && String(q.document_id) !== String(examBankDocId)) return false;
+        if (examBankFilter === 'mcq' && !isMcqQuestion(q)) return false;
+        if (examBankFilter === 'essay' && isMcqQuestion(q)) return false;
+        if (examBankFilter === 'wrong') {
+          const st = examProgress.stats && examProgress.stats[String(q.id)];
+          if (!st || !st.wrong) return false;
+        }
+        if (qLow) {
+          const hay = L.fold((q.stem_md || '') + ' ' + (q.answer_md || '') + ' ' + (q.label || ''));
+          if (hay.indexOf(qLow) < 0) return false;
+        }
+        return true;
+      });
+      body = '<div class="card" style="margin-bottom:12px">' +
+        '<div class="row wrap" style="gap:8px">' +
+          '<input type="text" id="examBankSearchIn" value="' + esc(examBankQuery) + '" placeholder="Tìm nhanh từ khóa trong ' + questions.length + ' câu hỏi..." style="flex:1;min-width:180px" />' +
+          '<select data-act="examBankSetDoc" style="max-width:240px">' +
+            '<option value="">Tất cả các đề (' + docs.length + ')</option>' +
+            docs.map(function (d) { return '<option value="' + esc(d.id) + '" ' + (String(examBankDocId) === String(d.id) ? 'selected' : '') + '>' + esc(d.title) + '</option>'; }).join('') +
+          '</select>' +
+          '<select data-act="examBankSetFilter" style="width:auto">' +
+            '<option value="all" ' + (examBankFilter === 'all' ? 'selected' : '') + '>Tất cả (' + filtered.length + ')</option>' +
+            '<option value="mcq" ' + (examBankFilter === 'mcq' ? 'selected' : '') + '>Trắc nghiệm</option>' +
+            '<option value="essay" ' + (examBankFilter === 'essay' ? 'selected' : '') + '>Tự luận / Code</option>' +
+            '<option value="wrong" ' + (examBankFilter === 'wrong' ? 'selected' : '') + '>Hay sai</option>' +
+          '</select>' +
+        '</div>' +
+      '</div>' +
+      filtered.slice(0, 40).map(function (q, i) {
+        return renderExamQuestionCard(q, i, { sid: examSubj, revealed: !!examBankRevealed[String(q.id)] });
+      }).join('') +
+      (filtered.length > 40 ? '<div class="card small muted" style="text-align:center">Đang hiển thị 40/' + filtered.length + ' câu đầu tiên — lọc theo Đề hoặc gõ từ khóa để xem chính xác hơn nhé!</div>' : '');
+    }
+
+    return head + body;
   }
 
   // ---------- HOME (LỊCH EHUST BÊN TRÁI + TASK CẦN LÀM BÊN PHẢI) ----------
@@ -3800,6 +4139,12 @@
   // Gợi ý bài hát SoundCloud + Auto-save Note & Tìm kiếm Note
   document.addEventListener('input', function (e) {
     const id = e.target.id;
+    if (id === 'examBankSearchIn') {
+      examBankQuery = e.target.value;
+      clearTimeout(scSearchTimer);
+      scSearchTimer = setTimeout(function () { if (tab === 'exams') render(); }, 250);
+      return;
+    }
     if (id === 'noteSearchIn') {
       noteSearch = e.target.value;
       renderNotesListInPlace();
@@ -3872,6 +4217,11 @@
   });
   // Lưu trạng thái tick checkbox To-do bên trong trình soạn thảo Note & Diary
   document.addEventListener('change', function (e) {
+    if (e.target.id === 'examJsonIn' && e.target.files && e.target.files[0]) {
+      importExamJsonFile(e.target.files[0]);
+      e.target.value = '';
+      return;
+    }
     if (e.target.type === 'checkbox' && e.target.closest('#noteRte')) {
       if (e.target.checked) e.target.setAttribute('checked', 'checked');
       else e.target.removeAttribute('checked');
@@ -5081,6 +5431,147 @@
         if (s) { const t = s.topic ? L.findTopic(S, s.topic) : null; if (t) t.spent = Math.max(0, t.spent - s.minutes); S.sessions = S.sessions.filter(function (x) { return x.id !== ds.id; }); save(); render(); }
         break;
       }
+      // Exam Bank (Đề thi) actions
+      case 'openExamImport': openExamImportModal(); break;
+      case 'examCopySnippet': {
+        navigator.clipboard.writeText(EXAM_EXPORT_SNIPPET).then(function () {
+          toast('✓ Đã copy lệnh! Dán vào Console (F12) trên trang dodangchien.id.vn rồi bấm Enter nhé.');
+        });
+        break;
+      }
+      case 'examPickJson': { const fi = $('#examJsonIn'); if (fi) fi.click(); break; }
+      case 'examSetSubj': {
+        examSubj = ds.sid; examBankDocId = ''; examBankQuery = ''; examFlashIdx = 0; examFlashShown = false;
+        ensureExamDataLoaded(examSubj);
+        render();
+        break;
+      }
+      case 'examSetMode': { examMode = ds.m; examFlashShown = false; render(); break; }
+      case 'examStartDoc': {
+        const c = examCourseCache[examSubj] || { docs: [], questions: [] };
+        const docObj = (c.docs || []).filter(function (d) { return String(d.id) === String(ds.id); })[0];
+        const qs = (c.questions || []).filter(function (q) { return String(q.document_id) === String(ds.id); });
+        if (!qs.length) { toast('Đề này chưa có câu hỏi nào!'); break; }
+        examActive = { title: docObj ? docObj.title : 'Đề thi', sid: examSubj, questions: qs, answers: {}, revealed: {}, submitted: false, startedAt: Date.now() };
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        break;
+      }
+      case 'examViewDocBank': {
+        examMode = 'bank'; examBankDocId = ds.id; examBankQuery = ''; render(); break;
+      }
+      case 'examStartMix': {
+        const c = examCourseCache[examSubj] || { questions: [] };
+        const n = Math.max(5, +ds.n || 20);
+        const pool = (c.questions || []).slice().sort(function (a, b) {
+          const sa = (examProgress.stats && examProgress.stats[String(a.id)]) || {};
+          const sb = (examProgress.stats && examProgress.stats[String(b.id)]) || {};
+          const pa = (sa.wrong || 0) * 3 - (sa.right || 0);
+          const pb = (sb.wrong || 0) * 3 - (sb.right || 0);
+          return (pb - pa) + (Math.random() - 0.5) * 4;
+        }).slice(0, n);
+        if (!pool.length) break;
+        examActive = { title: 'Luyện trộn ' + pool.length + ' câu · ' + ((SUBJ[examSubj] || {}).short || examSubj), sid: examSubj, questions: pool, answers: {}, revealed: {}, submitted: false, startedAt: Date.now() };
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        break;
+      }
+      case 'examStartWrong': {
+        const c = examCourseCache[examSubj] || { questions: [] };
+        const pool = (c.questions || []).filter(function (q) {
+          const st = examProgress.stats && examProgress.stats[String(q.id)];
+          return st && st.wrong > 0;
+        });
+        if (!pool.length) { toast('Chưa có câu hay sai nào!'); break; }
+        examActive = { title: 'Ôn lại ' + pool.length + ' câu hay sai · ' + ((SUBJ[examSubj] || {}).short || examSubj), sid: examSubj, questions: pool, answers: {}, revealed: {}, submitted: false, startedAt: Date.now() };
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        break;
+      }
+      case 'examPickOpt': {
+        if (!examActive || examActive.submitted) break;
+        examActive.answers[+ds.qi] = ds.oid;
+        render();
+        break;
+      }
+      case 'examLiveToggleAns': {
+        if (!examActive) break;
+        const qi = +ds.qi;
+        examActive.revealed[qi] = !examActive.revealed[qi];
+        render();
+        break;
+      }
+      case 'examSubmit': {
+        if (!examActive) break;
+        examActive.submitted = true;
+        if (!examProgress.stats) examProgress.stats = {};
+        let right = 0, totalMcq = 0;
+        (examActive.questions || []).forEach(function (q, i) {
+          if (!isMcqQuestion(q)) return;
+          totalMcq++;
+          const qid = String(q.id);
+          if (!examProgress.stats[qid]) examProgress.stats[qid] = { right: 0, wrong: 0 };
+          const sel = examActive.answers[i];
+          const cor = (q.correct_option_ids || []).map(String);
+          if (sel != null && cor.indexOf(String(sel)) >= 0) { right++; examProgress.stats[qid].right++; }
+          else { examProgress.stats[qid].wrong++; }
+        });
+        saveExamProgressNow();
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        toast(totalMcq ? ('✓ Chấm xong: Đúng ' + right + '/' + totalMcq + ' câu trắc nghiệm!') : '✓ Đã hiện toàn bộ đáp án tham khảo!');
+        break;
+      }
+      case 'examRetry': {
+        if (!examActive) break;
+        examActive.answers = {}; examActive.revealed = {}; examActive.submitted = false; examActive.startedAt = Date.now();
+        render(); window.scrollTo({ top: 0, behavior: 'smooth' });
+        break;
+      }
+      case 'examExit': { examActive = null; render(); break; }
+      case 'examFlashPrev': {
+        const len = ((examCourseCache[examSubj] || {}).questions || []).length || 1;
+        examFlashIdx = (examFlashIdx - 1 + len) % len; examFlashShown = false; render(); break;
+      }
+      case 'examFlashNext': {
+        const len = ((examCourseCache[examSubj] || {}).questions || []).length || 1;
+        examFlashIdx = (examFlashIdx + 1) % len; examFlashShown = false; render(); break;
+      }
+      case 'examFlashRand': {
+        const len = ((examCourseCache[examSubj] || {}).questions || []).length || 1;
+        examFlashIdx = Math.floor(Math.random() * len); examFlashShown = false; render(); break;
+      }
+      case 'examFlashFlip': { examFlashShown = !examFlashShown; render(); break; }
+      case 'examFlashMark': {
+        const qid = String(ds.qid || '');
+        if (!examProgress.stats) examProgress.stats = {};
+        if (!examProgress.stats[qid]) examProgress.stats[qid] = { right: 0, wrong: 0 };
+        if (ds.ok === '1') examProgress.stats[qid].right++; else examProgress.stats[qid].wrong++;
+        saveExamProgressNow();
+        const len = ((examCourseCache[examSubj] || {}).questions || []).length || 1;
+        examFlashIdx = (examFlashIdx + 1) % len; examFlashShown = false;
+        render();
+        break;
+      }
+      case 'examBankSetDoc': { examBankDocId = el.value; render(); break; }
+      case 'examBankSetFilter': { examBankFilter = el.value; render(); break; }
+      case 'examBankToggleAns': {
+        const qid = String(ds.qid || '');
+        examBankRevealed[qid] = !examBankRevealed[qid];
+        render();
+        break;
+      }
+      case 'examAskEdward': {
+        const c = examCourseCache[ds.sid || examSubj] || { questions: [] };
+        const q = (c.questions || []).filter(function (x) { return String(x.id) === String(ds.qid); })[0];
+        if (!q) break;
+        const optTxt = isMcqQuestion(q) ? ('\n' + q.options.map(function (o, oi) { return (o.label || String.fromCharCode(65 + oi)) + '. ' + (o.text_md || o.text || ''); }).join('\n')) : '';
+        const promptTxt = 'Giải thích thật dễ hiểu (bản chất + ví dụ) câu thi môn ' + ((SUBJ[ds.sid || examSubj] || {}).name || '') + ' này giúp tôi:\n\n' + (q.stem_md || '') + optTxt;
+        tab = 'chat';
+        render();
+        sendChat(promptTxt);
+        break;
+      }
     }
   }
 
@@ -5097,6 +5588,7 @@
     const b = e.target.closest('.tab'); if (!b) return;
     tab = b.dataset.tab;
     if (tab === 'docs' && serverOK) loadDocs().then(render);
+    if (tab === 'exams' && serverOK) ensureExamDataLoaded(examSubj);
     render();
   });
 
@@ -5108,6 +5600,7 @@
     const ms = $('#mobileMoreSheet');
     if (ms) ms.classList.add('hidden');
     if (tab === 'docs' && serverOK) loadDocs().then(render);
+    if (tab === 'exams' && serverOK) ensureExamDataLoaded(examSubj);
     render();
     window.scrollTo({ top: 0, behavior: 'instant' });
   });
