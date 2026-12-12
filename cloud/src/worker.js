@@ -1087,8 +1087,8 @@ export default {
       const notesData = (await kvGet(env, 'notes', { notes: [] })).data;
       if (!notesData || !Array.isArray(notesData.notes)) return;
 
-      // Vietnam time (UTC+7)
-      const vn = new Date(Date.now() + 7 * 3600 * 1000);
+      // Vietnam time (UTC+7) + 15s grace so a Cron tick at :59.8s hits the exact minute instead of waiting +1 min!
+      const vn = new Date(Date.now() + 7 * 3600 * 1000 + 15000);
       const pad = (n) => String(n).padStart(2, '0');
       const nowStr = `${vn.getUTCFullYear()}-${pad(vn.getUTCMonth() + 1)}-${pad(vn.getUTCDate())}T${pad(vn.getUTCHours())}:${pad(vn.getUTCMinutes())}`;
       let changed = false;
