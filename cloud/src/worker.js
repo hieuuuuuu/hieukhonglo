@@ -15,7 +15,7 @@ const DEFAULT_MEMORIES = [
   "Khi giải thích kiến thức khó hoặc bài giảng: luôn kết hợp ví dụ trực quan dễ tưởng tượng + bản chất học thuật chuẩn xác.",
   "Mục tiêu kì thi cuối kì (11/12 → 22/01): chuẩn bị sớm hơn 1 tháng để học đều 7–8 tiếng/ngày (ngày nghỉ nhiều hơn), tránh ôn dồn 2 tuần cuối kiệt sức.",
   "Gu âm nhạc lúc học: US-UK (Avicii...), Indie/Rap chill Việt trên SoundCloud (playlist 'us uk uhieu by Hiếu Sỹ').",
-  "Quy tắc lưu Note của Hiếu Sỹ: việc cần làm / lời nhắc (VD: mang quần áo về, mua đồ...) lưu vào thư mục 'To-do list' (tự hiện ở tab Hôm nay, tick xong là tự xóa); còn danh sách cá nhân / podcast / sách / ý tưởng lưu vào thư mục 'Cá nhân'."
+  "Quy tắc lưu Note của Hiếu Sỹ: các deadline, việc cần làm, lời nhắc (VD: mang quần áo về, mua đồ, nộp bài...) lưu vào thư mục 'Nhiệm vụ' (tự hiện ở tab Hôm nay, tick xong là tự xóa); còn danh sách cá nhân / podcast / sách / ý tưởng lưu vào thư mục 'Cá nhân'."
 ];
 
 const MIME = {
@@ -220,8 +220,12 @@ function buildSystemPrompt(stateSummary, docSnippets, memories) {
     + '5) Tự động ghi nhớ thông tin cá nhân mới:\n```action\n{"type":"remember","fact":"Người dùng vừa đạt PR mới ở phòng gym..."}\n```\n'
     + '6) Ghi nhận buổi tập Gym (khi người dùng kể vừa tập bài gì, mức tạ kg, số hiệp/reps, giờ tập hay thời lượng — kể cả nhắn lộn xộn/linh tinh, hãy tự bóc tách chính xác từng bài và từng hiệp vào đúng ngày đó):\n```action\n{"type":"log_gym","date":"YYYY-MM-DD","split":"Pull day","startTime":"17:30","durationMin":65,"note":"Cảm nhận ngắn","exercises":[{"name":"Lat Pulldown","sets":[{"kg":65,"reps":10},{"kg":65,"reps":10}]}]}\n```\n'
     + '7) Lên lịch tập Gym vào tab Hôm nay (khi người dùng bảo hôm nay/ngày mai sẽ đi tập gym — để trống "split" để app tự chọn buổi tiếp theo sau buổi gần nhất):\n```action\n{"type":"plan_gym_day","date":"YYYY-MM-DD","split":""}\n```\n'
-    + '8) Tạo Ghi chú / Lời nhắc vào tab Note (QUAN TRỌNG: nếu là việc cần làm hoặc lời nhắc như mang quần áo về, mua đồ... BẮT BUỘC đặt "folder":"To-do list" để hiện ở tab Hôm nay & tick xong tự xóa; còn danh sách cá nhân như list podcast, phim, sách, ý tưởng... BẮT BUỘC đặt "folder":"Cá nhân"):\n```action\n{"type":"add_note","folder":"Cá nhân","title":"Tiêu đề ngắn","body":"Nội dung ghi chú","reminderAt":""}\n```\n'
-    + '9) Ghi vào Nhật ký (Diary) của ngày hôm nay (khi người dùng nhờ lưu tâm sự vào nhật ký):\n```action\n{"type":"add_diary","date":"YYYY-MM-DD","title":"Tiêu đề ngắn","body":"Nội dung trải lòng","mood":"calm"}\n```\n'
+    + '8) Tạo Ghi chú / Lời nhắc / Deadline vào tab Note (QUAN TRỌNG: nếu là deadline, việc cần làm hoặc lời nhắc như mang quần áo về, mua đồ, nộp bài... BẮT BUỘC đặt "folder":"Nhiệm vụ" để hiện ở tab Hôm nay & tick xong tự xóa; còn danh sách lưu trữ cá nhân như list podcast, phim, sách, ý tưởng... BẮT BUỘC đặt "folder":"Cá nhân"):\n```action\n{"type":"add_note","folder":"Nhiệm vụ","title":"Tiêu đề ngắn","body":"Nội dung ghi chú","reminderAt":"YYYY-MM-DDTHH:MM"}\n```\n'
+    + '9) Ghi vào Nhật ký (Diary) của ngày hôm nay (khi người dùng dùng lệnh /me hoặc nhờ lưu tâm sự về bản thân vào nhật ký):\n```action\n{"type":"add_diary","date":"YYYY-MM-DD","title":"Tiêu đề ngắn","body":"Nội dung trải lòng","mood":"calm"}\n```\n'
+    + 'HỖ TRỢ LỆNH NHANH SLASH COMMANDS (nếu có tag đầu câu thì BẮT BUỘC thực hiện đúng đích; nếu KHÔNG có tag thì tự đọc hiểu và chọn hành động phù hợp):\n'
+    + '- `/note ...` => BẮT BUỘC tạo `add_note` (deadline/việc cần làm => folder `"Nhiệm vụ"`, danh sách cá nhân => folder `"Cá nhân"`).\n'
+    + '- `/gym ...` => BẮT BUỘC ghi nhận `log_gym` (nếu kể bài tập/tạ) hoặc `plan_gym_day` (nếu bảo hôm nay/mai đi tập).\n'
+    + '- `/me ...` => BẮT BUỘC lưu vào Nhật ký `add_diary` (nếu là tâm sự/suy nghĩ về bản thân) hoặc `add_note` folder `"Cá nhân"`.\n'
     + 'LƯU Ý: Chỉ thêm khối ```action``` khi thật sự cần thực hiện hành động; đừng bao giờ giải thích về khối action.\n\n'
     + 'TRẠNG THÁI ÔN THI HIỆN TẠI:\n' + (stateSummary || '') + '\n';
   if (docSnippets) prompt += '\nTRÍCH ĐOẠN TÀI LIỆU LIÊN QUAN:\n' + docSnippets + '\n';
@@ -864,11 +868,18 @@ export default {
     return new Response('Not found', { status: 404 });
   },
 
-  // 24/7 Phone Reminder Cron (runs every 5 mins even when laptop is completely OFF!)
+  // 24/7 Phone Reminder Cron (runs EVERY 1 MINUTE even when laptop is completely OFF!)
   async scheduled(event, env) {
     try {
-      const cfg = (await kvGet(env, 'notify_config', {})).data;
-      if (!cfg || cfg.enabled === false) return;
+      const savedCfg = (await kvGet(env, 'notify_config', {})).data || {};
+      if (savedCfg.enabled === false) return;
+      const cfg = {
+        provider: savedCfg.provider || 'ntfy',
+        ntfyTopic: (savedCfg.ntfyTopic || '').trim() || 'studystudio-hieusy-h0pyfx',
+        ntfyServer: (savedCfg.ntfyServer || '').trim() || 'https://ntfy.sh',
+        tgToken: (savedCfg.tgToken || '').trim(),
+        tgChatId: (savedCfg.tgChatId || '').trim(),
+      };
       const notesData = (await kvGet(env, 'notes', { notes: [] })).data;
       if (!notesData || !Array.isArray(notesData.notes)) return;
 
@@ -881,7 +892,7 @@ export default {
         if (note.deleted) continue;
         const rem = String(note.reminderAt || '').trim();
         if (rem && !note.reminded && rem <= nowStr) {
-          const [ok, info] = await sendPhonePush(note.title || 'Nhắc nhở Study Studio', note.html || '', cfg);
+          const [ok, info] = await sendPhonePush('⏰ Deadline: ' + (note.title || 'Nhắc nhở Study Studio'), note.html || 'Đã tới giờ thực hiện nhiệm vụ này!', cfg);
           note.reminded = true;
           note.remindedStatus = ok ? info : 'Lỗi gửi';
           changed = true;

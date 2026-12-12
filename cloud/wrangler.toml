@@ -13,7 +13,7 @@ database_name = "study-studio-db"
 database_id = "92e5e096-839c-41dd-86fa-e128bc3de21f"
 
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["* * * * *"]
 
 [placement]
 mode = "smart"

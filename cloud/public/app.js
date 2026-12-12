@@ -802,10 +802,10 @@
             notesChanged = true;
           }
           if (!Array.isArray(notesData.folders)) notesData.folders = [];
-          if (!notesData.todoFoldersV3) {
-            if (notesData.folders.indexOf('To-do list') < 0) notesData.folders.unshift('To-do list');
+          if (!notesData.todoFoldersV4) {
+            if (notesData.folders.indexOf('Nhiệm vụ') < 0) notesData.folders.unshift('Nhiệm vụ');
             if (notesData.folders.indexOf('Cá nhân') < 0) notesData.folders.push('Cá nhân');
-            notesData.todoFoldersV3 = true;
+            notesData.todoFoldersV4 = true;
             notesChanged = true;
           }
           if (notesChanged) saveNotesNow();
@@ -820,8 +820,8 @@
         if (b.docChats && typeof b.docChats === 'object') docAiMsgs = b.docChats;
         if (Array.isArray(b.memories)) {
           memories = b.memories;
-          const noteRuleMem = "Quy tắc lưu Note của Hiếu Sỹ: việc cần làm / lời nhắc (VD: mang quần áo về, mua đồ...) lưu vào thư mục 'To-do list' (tự hiện ở tab Hôm nay, tick xong là tự xóa); còn danh sách cá nhân / podcast / sách / ý tưởng lưu vào thư mục 'Cá nhân'.";
-          if (!memories.some(function (m) { return String(m).indexOf('To-do list') >= 0 && String(m).indexOf('Cá nhân') >= 0; })) {
+          const noteRuleMem = "Quy tắc lưu Note của Hiếu Sỹ: các deadline, việc cần làm, lời nhắc (VD: mang quần áo về, mua đồ, nộp bài...) lưu vào thư mục 'Nhiệm vụ' (tự hiện ở tab Hôm nay, tick xong là tự xóa); còn danh sách cá nhân / podcast / sách / ý tưởng lưu vào thư mục 'Cá nhân'.";
+          if (!memories.some(function (m) { return String(m).indexOf('Nhiệm vụ') >= 0 && String(m).indexOf('Cá nhân') >= 0; })) {
             memories.push(noteRuleMem);
             fetch('/api/memory', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ add: noteRuleMem }) }).catch(function () {});
           }
@@ -1600,19 +1600,20 @@
         }).join('') + '</div></div>';
     }
 
-    // Thẻ Note To-do list & Lời nhắc ngày hôm nay (tick xong tự động xóa note!)
+    // Thẻ Note Nhiệm vụ & Deadline hôm nay (tick xong tự động xóa note!)
     const homeTodoNotes = (notesData.notes || []).filter(function (n) {
       if (!n || n.deleted) return false;
-      const isTodoFolder = String(n.folder || '').trim().toLowerCase() === 'to-do list';
+      const fl = L.fold(String(n.folder || '').trim());
+      const isTaskFolder = fl === 'nhiem vu' || fl === 'to-do list' || fl === 'todo list' || fl === 'deadline';
       const remDate = n.reminderAt ? String(n.reminderAt).slice(0, 10) : '';
       const isRemDue = remDate && (remDate === viewDate || (viewDate === t0 && remDate <= t0));
-      return isTodoFolder || isRemDue;
+      return isTaskFolder || isRemDue;
     });
     rightCol += '<div class="home-gym-card" style="background:linear-gradient(180deg,#FFFBF7,#FFFFFF);border-color:rgba(217,119,6,0.28)">' +
       '<div class="row wrap" style="margin-bottom:8px">' +
-        '<div><div class="kicker" style="color:#B45309">📝 To-do list &amp; Nhắc nhở từ Note (' + homeTodoNotes.length + ')</div><div class="small muted">Tick xong sẽ tự động xóa ghi chú này</div></div>' +
+        '<div><div class="kicker" style="color:#B45309">📝 Nhiệm vụ &amp; Deadline từ Note (' + homeTodoNotes.length + ')</div><div class="small muted">Tick hoàn thành sẽ tự động xóa ghi chú</div></div>' +
         '<span class="spacer"></span>' +
-        '<button type="button" class="btn sm" data-act="quickAddHomeTodo">+ Thêm việc</button>' +
+        '<button type="button" class="btn sm" data-act="quickAddHomeTodo">+ Thêm nhiệm vụ</button>' +
       '</div>' +
       (homeTodoNotes.length ? homeTodoNotes.map(function (n) {
         const sub = stripHtml(n.html);
@@ -1622,9 +1623,9 @@
             '<div class="gym-todo-name">' + esc(n.title || 'Ghi chú chưa đặt tên') + '</div>' +
             (sub ? '<div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(sub) + '</div>' : '') +
           '</div>' +
-          (n.reminderAt ? '<span class="note-rem-pill ' + (n.reminded ? 'sent' : '') + '">⏰ ' + fmtRemLabel(n.reminderAt) + '</span>' : '<span class="gym-log-sets-badge">To-do list</span>') +
+          (n.reminderAt ? '<span class="note-rem-pill ' + (n.reminded ? 'sent' : '') + '">⏰ ' + fmtRemLabel(n.reminderAt) + '</span>' : '<span class="gym-log-sets-badge">' + esc(n.folder || 'Nhiệm vụ') + '</span>') +
         '</div>';
-      }).join('') : '<div class="small muted" style="padding:4px 2px">Không còn việc nào trong To-do list / Nhắc nhở.</div>') +
+      }).join('') : '<div class="small muted" style="padding:4px 2px">Không còn nhiệm vụ hay deadline nào.</div>') +
     '</div>';
 
     // Thẻ To-do Gym tự động khi người dùng lên lịch tập Gym cho ngày đang xem!
@@ -1744,7 +1745,7 @@
       L.addSession(S, { subject: sid, minutes: +actObj.minutes, note: actObj.note || '', date: t0 });
     } else if (actObj.type === 'add_note' && (actObj.title || actObj.body)) {
       const remAt = String(actObj.reminderAt || '').trim();
-      const folder = String(actObj.folder || (remAt ? 'To-do list' : 'Cá nhân')).trim();
+      const folder = String(actObj.folder || (remAt ? 'Nhiệm vụ' : 'Cá nhân')).trim();
       if (!Array.isArray(notesData.folders)) notesData.folders = [];
       if (folder && notesData.folders.indexOf(folder) < 0) notesData.folders.push(folder);
       const n = {
@@ -1905,11 +1906,16 @@
       '<div class="chat-msgs" id="chatMsgs">' + S.chat.map(msgHtml).join('') +
       (aiThinking ? '<div class="msg ai"><div class="who">EDWARD</div><span class="muted">Edward đang nhắn...</span></div>' : '') +
       '</div>' +
-      '<div class="chat-in"><div class="chips" style="justify-content:flex-start;margin:0 0 10px">' +
-      ['Hôm nay hơi mệt, nói chuyện chút đi Edward', 'Hôm nay tôi đi tập gym', 'Edward ơi, xếp lịch học chiều tối nay giúp tôi', 'Tiến độ'].map(function (c) {
-        return '<button class="chip" data-act="chip" data-text="' + esc(c) + '">' + esc(c) + '</button>';
+      '<div class="chat-in"><div class="chips" style="justify-content:flex-start;margin:0 0 8px">' +
+      [
+        { cmd: '/note ', label: '/note · Ghi chú' },
+        { cmd: '/gym ', label: '/gym · Tập Gym' },
+        { cmd: '/me ', label: '/me · Bản thân' },
+        { cmd: '/clear', label: '/clear · Xóa chat' }
+      ].map(function (c) {
+        return '<button type="button" class="chip" style="font-weight:700;border-color:rgba(220,38,38,0.28);color:var(--accent-hover)" data-act="slashChip" data-cmd="' + esc(c.cmd) + '">' + esc(c.label) + '</button>';
       }).join('') +
-      '</div><div class="row"><input type="text" id="chatIn" placeholder="Tâm sự hay nhắn cho Edward gì cũng được..." data-enter="chatSend"><button class="btn primary" data-act="chatSend" ' + (aiThinking ? 'disabled' : '') + '>Gửi</button></div></div></div>';
+      '</div><div class="row"><input type="text" id="chatIn" placeholder="Nhắn Edward hoặc gõ /note, /gym, /me, /clear..." data-enter="chatSend"><button class="btn primary" data-act="chatSend" ' + (aiThinking ? 'disabled' : '') + '>Gửi</button></div></div></div>';
   }
   function scrollChat() { const e = $('#chatMsgs'); if (e) e.scrollTop = e.scrollHeight; }
 
@@ -2038,6 +2044,32 @@
   async function sendChat(text) {
     text = text.trim();
     if (!text || aiThinking) return;
+
+    // Lệnh nhanh /clear — xóa sạch lịch sử chat hiện tại ngay lập tức (không đụng Trí nhớ cá nhân / Note / Gym)
+    if (/^\/clear\b/i.test(text)) {
+      S.chat = [];
+      save();
+      render();
+      toast('🧹 Đã xóa lịch sử trò chuyện Edward!');
+      return;
+    }
+
+    // Xử lý các câu lệnh Slash Commands: /note, /gym, /me, /todo (nếu không có tag thì AI tự nhận diện)
+    let aiPromptText = text;
+    if (/^\/note\b/i.test(text)) {
+      const rest = text.replace(/^\/note\b\s*/i, '').trim();
+      aiPromptText = '[LỆNH /note — BẮT BUỘC lưu vào tab Note bằng action add_note; nếu là deadline/việc cần làm => folder "Nhiệm vụ", nếu là danh sách/kiến thức cá nhân => folder "Cá nhân"]: ' + rest;
+    } else if (/^\/todo\b/i.test(text)) {
+      const rest = text.replace(/^\/todo\b\s*/i, '').trim();
+      aiPromptText = '[LỆNH /todo — BẮT BUỘC lưu vào tab Note thư mục "Nhiệm vụ" bằng action add_note để hiện ở tab Hôm nay]: ' + rest;
+    } else if (/^\/gym\b/i.test(text)) {
+      const rest = text.replace(/^\/gym\b\s*/i, '').trim();
+      aiPromptText = '[LỆNH /gym — BẮT BUỘC xử lý vào tab Gym bằng action log_gym (nếu kể bài/tạ) hoặc plan_gym_day (nếu lên lịch tập)]: ' + rest;
+    } else if (/^\/me\b/i.test(text)) {
+      const rest = text.replace(/^\/me\b\s*/i, '').trim();
+      aiPromptText = '[LỆNH /me — BẮT BUỘC lưu chia sẻ/suy nghĩ cho bản thân vào Nhật ký Diary bằng action add_diary (hoặc add_note folder "Cá nhân" nếu là ghi chú cá nhân)]: ' + rest;
+    }
+
     S.chat.push({ id: L.uid('m'), role: 'user', ts: Date.now(), text: text });
     if (tab !== 'chat') tab = 'chat';
 
@@ -2050,7 +2082,7 @@
         const resp = await fetch('/api/ai-chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: text, stateSummary: buildStateSummaryForAI(), history: hist })
+          body: JSON.stringify({ message: aiPromptText, stateSummary: buildStateSummaryForAI(), history: hist })
         });
         const data = await resp.json();
         aiThinking = false;
@@ -2788,9 +2820,18 @@
         '<label class="small muted">Thời gian<input type="time" id="remTimeIn" value="' + esc(curTime) + '" style="margin-top:4px" /></label>' +
       '</div>' +
       '<div class="row wrap">' +
-        '<button type="button" class="btn primary" data-act="remSaveCustom">🔔 Lưu lời nhắc</button>' +
+        '<button type="button" class="btn primary" data-act="remSaveCustom">🔔 Lưu deadline</button>' +
         (cur.reminderAt ? '<button type="button" class="btn ghost danger" data-act="remClear">Bỏ lời nhắc</button>' : '') +
-        (cur.reminderAt ? '<button type="button" class="btn sm" data-act="remExportIcs" title="Thêm chuông báo vào Lịch mặc định của điện thoại">📅 Lưu vào Lịch máy</button>' : '') +
+        (cur.reminderAt ? '<button type="button" class="btn sm" data-act="remExportIcs" title="Thêm chuông báo vào Lịch mặc định của điện thoại">📅 Lưu Lịch máy</button>' : '') +
+      '</div>' +
+      '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)">' +
+        '<div class="kicker" style="margin-bottom:4px">📱 Đẩy chuông báo về điện thoại 24/7 (kể cả khi tắt màn hình)</div>' +
+        '<div class="small muted" style="margin-bottom:8px">Cloud tự kiểm tra deadline <b>mỗi phút</b> và bắn thông báo qua app <b>ntfy</b> miễn phí (không cần tạo tài khoản):<br>1) Cài app <b>ntfy</b> trên CH Play · 2) Bấm <b>+</b> → dán mã kênh dưới đây → <b>Subscribe</b>.</div>' +
+        '<div class="row wrap" style="gap:6px">' +
+          '<code class="mono" style="background:var(--subtle);padding:6px 10px;border-radius:8px;font-size:12.5px;font-weight:700;flex:1">' + esc((notifyCfg && notifyCfg.ntfyTopic) || 'studystudio-hieusy-h0pyfx') + '</code>' +
+          '<button type="button" class="btn sm" data-act="remCopyNtfy">Copy mã</button>' +
+          '<button type="button" class="btn sm accent" data-act="remTestPush">🔔 Bắn thử ĐT</button>' +
+        '</div>' +
       '</div>'
     );
   }
@@ -3719,6 +3760,16 @@
         break;
       }
       case 'chip': sendChat(ds.text); break;
+      case 'slashChip': {
+        const cmd = ds.cmd || '';
+        if (cmd === '/clear') { sendChat('/clear'); break; }
+        const inp = $('#chatIn');
+        if (inp) {
+          inp.value = cmd + (inp.value.replace(/^\/(note|gym|me|todo)\s*/i, ''));
+          inp.focus();
+        }
+        break;
+      }
       case 'quickSend': { const i = $('#quickIn'); sendChat(i.value); break; }
       case 'chatSend': { const i = $('#chatIn'); const v = i.value; i.value = ''; sendChat(v); const n = $('#chatIn'); if (n) n.focus(); break; }
       case 'toggleTask': { const t = findTaskObj(ds.date, ds.id); if (t) { L.setTaskDone(S, t, el.checked); save(); render(); } break; }
@@ -4203,15 +4254,15 @@
         break;
       }
       case 'quickAddHomeTodo': {
-        const title = (prompt('Việc cần làm (sẽ lưu vào Note → To-do list, tick xong tự xóa):') || '').trim();
+        const title = (prompt('Nhiệm vụ / Deadline mới (lưu vào Note → Nhiệm vụ, tick xong tự xóa):') || '').trim();
         if (!title) break;
         if (!Array.isArray(notesData.folders)) notesData.folders = [];
-        if (notesData.folders.indexOf('To-do list') < 0) notesData.folders.unshift('To-do list');
-        const n = { id: L.uid('n'), title: title, html: '', folder: 'To-do list', fav: false, pinned: false, deleted: false, reminderAt: '', reminded: false, updatedAt: Date.now() };
+        if (notesData.folders.indexOf('Nhiệm vụ') < 0) notesData.folders.unshift('Nhiệm vụ');
+        const n = { id: L.uid('n'), title: title, html: '', folder: 'Nhiệm vụ', fav: false, pinned: false, deleted: false, reminderAt: '', reminded: false, updatedAt: Date.now() };
         notesData.notes.unshift(n);
         saveNotesNow();
         render();
-        toast('📝 Đã thêm vào To-do list!');
+        toast('📝 Đã thêm vào thư mục Nhiệm vụ!');
         break;
       }
       case 'gymCalPrev': gymCalMonth--; if (gymCalMonth < 0) { gymCalMonth = 11; gymCalYear--; } render(); break;
@@ -4291,9 +4342,13 @@
         if ('Notification' in window && Notification.permission === 'default') {
           Notification.requestPermission().catch(function () {});
         }
+        if (!Array.isArray(notesData.folders)) notesData.folders = [];
+        if (notesData.folders.indexOf('Nhiệm vụ') < 0) notesData.folders.unshift('Nhiệm vụ');
+        const curFl = L.fold(String(cur.folder || '').trim());
+        if (!curFl || curFl === 'chua phan loai' || curFl === 'to-do list') cur.folder = 'Nhiệm vụ';
         cur.reminderAt = ds.val; cur.reminded = false; cur.updatedAt = Date.now();
         saveNotesNow(); closeModal(); render();
-        toast('🔔 Đã đặt lời nhắc lúc ' + fmtRemLabel(ds.val));
+        toast('🔔 Đã đặt deadline lúc ' + fmtRemLabel(ds.val) + ' (thư mục Nhiệm vụ)');
         break;
       }
       case 'remSaveCustom': {
@@ -4304,9 +4359,32 @@
         if ('Notification' in window && Notification.permission === 'default') {
           Notification.requestPermission().catch(function () {});
         }
+        if (!Array.isArray(notesData.folders)) notesData.folders = [];
+        if (notesData.folders.indexOf('Nhiệm vụ') < 0) notesData.folders.unshift('Nhiệm vụ');
+        const curFl = L.fold(String(cur.folder || '').trim());
+        if (!curFl || curFl === 'chua phan loai' || curFl === 'to-do list') cur.folder = 'Nhiệm vụ';
         cur.reminderAt = d + 'T' + t; cur.reminded = false; cur.updatedAt = Date.now();
         saveNotesNow(); closeModal(); render();
-        toast('🔔 Đã đặt lời nhắc lúc ' + fmtRemLabel(cur.reminderAt));
+        toast('🔔 Đã đặt deadline lúc ' + fmtRemLabel(cur.reminderAt) + ' (thư mục Nhiệm vụ)');
+        break;
+      }
+      case 'remCopyNtfy': {
+        const topic = (notifyCfg && notifyCfg.ntfyTopic) || 'studystudio-hieusy-h0pyfx';
+        navigator.clipboard.writeText(topic).then(function () { toast('✓ Đã copy mã kênh ntfy: ' + topic); });
+        break;
+      }
+      case 'remTestPush': {
+        const cur = activeNoteObj();
+        fetch('/api/notify-test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: cur ? ('⏰ Test: ' + (cur.title || 'Deadline Study Studio')) : '⏰ Test chuông báo Study Studio!',
+            message: 'Chuông báo deadline trên điện thoại Honor đã hoạt động 24/7!'
+          })
+        }).then(function (r) { return r.json(); }).then(function (j) {
+          toast(j.ok ? '🔔 Đã bắn chuông báo! Kiểm tra Honor xem rung chưa nhé.' : (j.info || 'Không gửi được'));
+        }).catch(function () { toast('Lỗi kết nối tới server'); });
         break;
       }
       case 'remClear': {

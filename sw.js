@@ -1,5 +1,5 @@
 /* Study Studio Service Worker v9 — Fix 100% treo Splash Screen trên Honor Android (mở tức thì <0.1s!) */
-const CACHE = 'study-studio-shell-v13';
+const CACHE = 'study-studio-shell-v14';
 const SHELL = ['/', '/style.css', '/logic.js', '/app.js', '/bg.jpg', '/manifest.json', '/icon-192.png', '/favicon.png', '/favicon-32x32.png'];
 
 self.addEventListener('install', function (event) {
