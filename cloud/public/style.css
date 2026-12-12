@@ -392,6 +392,33 @@ textarea { resize: vertical; min-height: 76px; }
 
 /* ---------- Focus: Pomodoro + SoundCloud Studio ---------- */
 .timer-card { text-align: center; }
+.pomo-mode-bar {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 5px; border-radius: 999px;
+  background: rgba(220, 38, 38, 0.08);
+  border: 1px solid var(--line);
+  margin: 0 auto 12px;
+}
+.pomo-mode-btn {
+  border: 0; background: transparent; color: var(--ink-2);
+  font-size: 13px; font-weight: 700;
+  padding: 7px 15px; border-radius: 999px; cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+.pomo-mode-btn:hover { color: var(--ink); background: rgba(255, 255, 255, 0.65); }
+.pomo-mode-btn.on {
+  background: linear-gradient(135deg, #DC2626, #EA580C);
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.28);
+}
+.pomo-mode-btn.on.brk {
+  background: linear-gradient(135deg, #0D9488, #059669);
+  box-shadow: 0 4px 12px rgba(13, 148, 136, 0.28);
+}
+.pomo-mode-btn.on.lbrk {
+  background: linear-gradient(135deg, #2563EB, #4F46E5);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
+}
 .ring { position: relative; width: 256px; height: 256px; margin: 10px auto 14px; }
 .ring svg { transform: rotate(-90deg); width: 100%; height: 100%; }
 .ring .time { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }

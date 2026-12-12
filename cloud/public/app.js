@@ -158,8 +158,10 @@
   const openSubj = {};
   let timer = loadTimer();
   let cfg = { subject: 'signal', topic: '', mins: 50, note: '' };
+  let pomoTab = 'focus'; // 'focus' | 'short' | 'long'
   let pomoFsOpen = false;
   let savingSessionAi = false;
+  let sharedAudioCtx = null;
   try { cfg = Object.assign(cfg, JSON.parse(localStorage.getItem('swr_cfg_v2') || '{}')); } catch (e) {}
 
   // Permanent Floating SoundCloud Player (NEVER re-parented across tabs -> ZERO reload!)
@@ -2419,11 +2421,16 @@
   }
 
   // ---------- FOCUS (POMODORO + SOUNDCLOUD + STATS) ----------
+  function activeIdleMins() {
+    if (pomoTab === 'short') return 5;
+    if (pomoTab === 'long') return 15;
+    return cfg.mins;
+  }
   function remainSec() {
     if (timer.status === 'run') return Math.max(0, Math.ceil((timer.endAt - Date.now()) / 1000));
     if (timer.status === 'pause') return timer.remainSec;
     if (timer.status === 'done') return 0;
-    return cfg.mins * 60;
+    return activeIdleMins() * 60;
   }
   function fmtClock(s) { return L.pad(Math.floor(s / 60)) + ':' + L.pad(s % 60); }
 
@@ -2587,26 +2594,34 @@
   function viewFocus() {
     const t0 = today();
     const running = timer.status === 'run' || timer.status === 'pause';
-    const isBreak = timer.mode === 'break';
+    const isBreak = running ? (timer.mode === 'break') : (pomoTab !== 'focus');
     const dis = running ? 'disabled' : '';
+    const activeTab = running ? (timer.mode === 'break' ? (timer.breakKind || 'short') : 'focus') : pomoTab;
 
     let timerCard = '<div class="focus-center-wrap"><div class="card timer-card">' +
-      '<div class="kicker">' + (isBreak && running ? 'Giải lao' : 'Phiên tập trung') + '</div>' +
-      '<h2 style="margin-bottom:4px">' + (isBreak && running ? 'Nghỉ giữa hiệp' : 'Đồng hồ Pomodoro') + '</h2>' +
-      '<div class="ring" id="ring">' + ringSvg() + '<div class="time"><b id="clock">' + fmtClock(remainSec()) + '</b><span class="muted small" id="clockSub"></span></div></div>';
+      '<div class="row" style="justify-content:center;position:relative;margin-bottom:4px">' +
+        '<div class="pomo-mode-bar">' +
+          '<button type="button" class="pomo-mode-btn ' + (activeTab === 'focus' ? 'on' : '') + '" data-act="setPomoTab" data-m="focus" ' + dis + '>Pomodoro</button>' +
+          '<button type="button" class="pomo-mode-btn ' + (activeTab === 'short' ? 'on brk' : '') + '" data-act="setPomoTab" data-m="short" ' + dis + '>Short Break</button>' +
+          '<button type="button" class="pomo-mode-btn ' + (activeTab === 'long' ? 'on lbrk' : '') + '" data-act="setPomoTab" data-m="long" ' + dis + '>Long Break</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="ring" id="ring">' + ringSvg() + '<div class="time"><b id="clock">' + fmtClock(remainSec()) + '</b><span class="muted small" id="clockSub">' + (activeTab === 'short' ? 'nghỉ ngắn 5 phút' : (activeTab === 'long' ? 'nghỉ dài 15 phút' : 'sẵn sàng')) + '</span></div></div>';
 
     if (savingSessionAi) {
       timerCard += '<div class="small muted" style="padding:12px 0;font-weight:600;color:var(--accent-hover)">✦ Edward đang đọc mô tả &amp; tự lưu thời gian vào đúng môn...</div>';
     } else {
-      timerCard += '<div class="presets">' + [25, 45, 50, 90].map(function (m) {
-        return '<button class="btn sm ' + (cfg.mins === m ? 'on' : '') + '" data-act="preset" data-m="' + m + '" ' + dis + '>' + m + '′</button>';
-      }).join('') +
-        '<input type="number" id="customMin" value="' + cfg.mins + '" min="1" max="240" style="width:76px;padding:5px 8px" ' + dis + ' data-act="customMin" title="phút tùy chọn"></div>' +
-        '<div class="form-grid">' +
-          '<input type="text" id="fDraftNote" value="' + esc(running ? (timer.note || '') : (cfg.note || '')) + '" placeholder="Mô tả session học..." ' + dis + ' />' +
-        '</div>' +
+      timerCard += (activeTab === 'focus'
+        ? '<div class="presets">' + [25, 45, 50, 90].map(function (m) {
+            return '<button class="btn sm ' + (cfg.mins === m ? 'on' : '') + '" data-act="preset" data-m="' + m + '" ' + dis + '>' + m + '′</button>';
+          }).join('') +
+            '<input type="number" id="customMin" value="' + cfg.mins + '" min="1" max="240" style="width:76px;padding:5px 8px" ' + dis + ' data-act="customMin" title="phút tùy chọn"></div>' +
+            '<div class="form-grid">' +
+              '<input type="text" id="fDraftNote" value="' + esc(running ? (timer.note || '') : (cfg.note || '')) + '" placeholder="Mô tả session học..." ' + dis + ' />' +
+            '</div>'
+        : '<div class="small muted" style="margin:4px 0 14px">' + (activeTab === 'short' ? 'Nghỉ ngắn <b>5 phút</b> — đứng dậy vươn vai, uống ngụm nước nhé!' : 'Nghỉ dài <b>15 phút</b> — thả lỏng hoàn toàn để nạp lại năng lượng!') + '</div>') +
         '<div class="row wrap" style="justify-content:center;gap:8px" id="timerBtns">' + timerButtons() +
-          (running ? '<button type="button" class="btn sm accent" data-act="pomoOpenFs">⛶ Toàn màn hình</button>' : '') +
+          (running ? '<button type="button" class="btn sm accent" data-act="pomoOpenFs">⛶ Toàn màn hình</button>' : '<button type="button" class="btn sm ghost" data-act="testBell" title="Nghe thử chuông báo hết giờ">🔊 Thử chuông</button>') +
         '</div>';
     }
     timerCard += '</div></div>';
@@ -3603,9 +3618,12 @@
     return '<button class="btn primary" data-act="start" style="padding:10px 28px;font-size:14.5px">' + ICON.play + ' Bắt đầu</button>';
   }
   function ringSvg() {
-    const total = (timer.status === 'idle' || !timer.totalSec) ? cfg.mins * 60 : timer.totalSec;
+    const total = (timer.status === 'idle' || !timer.totalSec) ? activeIdleMins() * 60 : timer.totalSec;
     const frac = timer.status === 'idle' ? 1 : (total ? remainSec() / total : 0);
-    const color = timer.mode === 'break' ? '#15803D' : '#DC2626';
+    const activeTab = (timer.status === 'run' || timer.status === 'pause')
+      ? (timer.mode === 'break' ? (timer.breakKind || 'short') : 'focus')
+      : pomoTab;
+    const color = activeTab === 'short' ? '#0D9488' : (activeTab === 'long' ? '#2563EB' : '#DC2626');
     const r = 98, c = 2 * Math.PI * r;
     return '<svg width="224" height="224" viewBox="0 0 224 224"><circle cx="112" cy="112" r="' + r + '" fill="none" stroke="#FDE8E8" stroke-width="11"/><circle id="ringArc" cx="112" cy="112" r="' + r + '" fill="none" stroke="' + color + '" stroke-width="11" stroke-linecap="round" stroke-dasharray="' + c + '" stroke-dashoffset="' + (c * (1 - frac)) + '"/></svg>';
   }
@@ -3647,14 +3665,46 @@
       if (fsEta && timer.status === 'run') fsEta.textContent = '🔔 ' + fmtEtaClock(rs);
     }
   }
-  function beep() {
+  function unlockAudioCtx() {
     try {
-      const ac = new (window.AudioContext || window.webkitAudioContext)();
-      [0, 0.25, 0.5].forEach(function (d) {
-        const o = ac.createOscillator(), g = ac.createGain();
-        o.frequency.value = 880; o.connect(g); g.connect(ac.destination);
-        g.gain.setValueAtTime(0.14, ac.currentTime + d); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + d + 0.2);
-        o.start(ac.currentTime + d); o.stop(ac.currentTime + d + 0.22);
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!sharedAudioCtx) sharedAudioCtx = new AC();
+      if (sharedAudioCtx.state === 'suspended') sharedAudioCtx.resume().catch(function () {});
+      return sharedAudioCtx;
+    } catch (e) { return null; }
+  }
+
+  function beep() {
+    if (navigator.vibrate) { try { navigator.vibrate([350, 140, 350, 140, 500]); } catch (e) {} }
+    try {
+      const ac = unlockAudioCtx();
+      if (!ac) return;
+      const comp = ac.createDynamicsCompressor();
+      comp.threshold.value = -10;
+      comp.ratio.value = 6;
+      comp.connect(ac.destination);
+      const t0 = ac.currentTime + 0.02;
+      // 3 tiếng chuông RENG-RENG-RENG vang & sáng tỉnh cả người!
+      [0, 0.72, 1.44].forEach(function (offset) {
+        [
+          { f: 1046.5, type: 'triangle', vol: 0.55, dur: 0.85 },
+          { f: 1567.98, type: 'sine', vol: 0.45, dur: 0.75 },
+          { f: 2093.0, type: 'triangle', vol: 0.38, dur: 0.65 },
+          { f: 3135.96, type: 'sine', vol: 0.22, dur: 0.48 }
+        ].forEach(function (h) {
+          const o = ac.createOscillator();
+          const g = ac.createGain();
+          o.type = h.type;
+          o.frequency.setValueAtTime(h.f, t0 + offset);
+          g.gain.setValueAtTime(0.001, t0 + offset);
+          g.gain.linearRampToValueAtTime(h.vol, t0 + offset + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.001, t0 + offset + h.dur);
+          o.connect(g);
+          g.connect(comp);
+          o.start(t0 + offset);
+          o.stop(t0 + offset + h.dur + 0.05);
+        });
       });
     } catch (e) {}
   }
@@ -4955,11 +5005,29 @@
         break;
       }
       // Focus timer
-      case 'preset': cfg.mins = +ds.m; saveTimer(); render(); break;
-      case 'customMin': cfg.mins = Math.max(1, Math.min(240, +el.value || 50)); saveTimer(); render(); break;
+      case 'setPomoTab': {
+        if (timer.status === 'run' || timer.status === 'pause') break;
+        pomoTab = ds.m || 'focus';
+        render();
+        break;
+      }
+      case 'testBell': {
+        beep();
+        toast('🔔 Chuông báo hết phiên đã sẵn sàng!');
+        break;
+      }
+      case 'preset': pomoTab = 'focus'; cfg.mins = +ds.m; saveTimer(); render(); break;
+      case 'customMin': pomoTab = 'focus'; cfg.mins = Math.max(1, Math.min(240, +el.value || 50)); saveTimer(); render(); break;
       case 'fSubj': cfg.subject = el.value; cfg.topic = ''; cfg.taskId = null; saveTimer(); render(); break;
       case 'fTopic': cfg.topic = el.value; cfg.taskId = null; saveTimer(); render(); break;
       case 'start': {
+        unlockAudioCtx();
+        if (pomoTab === 'short' || pomoTab === 'long') {
+          const bm = pomoTab === 'short' ? 5 : 15;
+          timer = { status: 'run', mode: 'break', breakKind: pomoTab, totalSec: bm * 60, endAt: Date.now() + bm * 60000, note: pomoTab === 'short' ? 'Short Break · Nghỉ ngắn 5 phút' : 'Long Break · Nghỉ dài 15 phút' };
+          pomoFsOpen = true;
+          saveTimer(); render(); break;
+        }
         const draftEl = $('#fDraftNote');
         if (draftEl) cfg.note = draftEl.value.trim();
         const total = cfg.mins * 60;
