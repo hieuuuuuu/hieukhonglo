@@ -795,7 +795,35 @@ export default {
     // 4. POST routes
     if (req.method === 'POST') {
       if (path === '/api/state') { await kvSet(env, 'state', await req.json()); return jsonRes({ ok: true }); }
-      if (path === '/api/notes') { await kvSet(env, 'notes', await req.json()); return jsonRes({ ok: true }); }
+      if (path === '/api/notes') {
+        const incoming = await req.json();
+        const prevData = (await kvGet(env, 'notes', { notes: [] })).data || { notes: [] };
+        const prevById = {};
+        for (const pn of (prevData.notes || [])) {
+          if (pn && pn.id) prevById[pn.id] = pn;
+        }
+        if (incoming && Array.isArray(incoming.notes)) {
+          for (const n of incoming.notes) {
+            if (!n || !n.id) continue;
+            const prev = prevById[n.id];
+            const rem = String(n.reminderAt || '').trim();
+            const prevRem = prev ? String(prev.reminderAt || '').trim() : '';
+            if (!rem) {
+              n.reminded = false;
+              n.remindedStatus = '';
+            } else if (rem !== prevRem) {
+              n.reminded = false;
+              n.remindedStatus = '';
+            } else {
+              // ONLY server Cron can mark reminded=true after real Web Push delivery!
+              n.reminded = Boolean(prev && prev.reminded);
+              n.remindedStatus = (prev && prev.remindedStatus) || '';
+            }
+          }
+        }
+        await kvSet(env, 'notes', incoming);
+        return jsonRes({ ok: true });
+      }
       if (path === '/api/diary') { await kvSet(env, 'diary', await req.json()); return jsonRes({ ok: true }); }
       if (path === '/api/gym') { await kvSet(env, 'gym', await req.json()); return jsonRes({ ok: true }); }
       if (path === '/api/doc-chats') { await kvSet(env, 'doc_chats', await req.json()); return jsonRes({ ok: true }); }
@@ -1056,15 +1084,6 @@ export default {
   // 24/7 Phone Reminder Cron (runs EVERY 1 MINUTE even when laptop is completely OFF!)
   async scheduled(event, env) {
     try {
-      const savedCfg = (await kvGet(env, 'notify_config', {})).data || {};
-      if (savedCfg.enabled === false) return;
-      const cfg = {
-        provider: savedCfg.provider || 'ntfy',
-        ntfyTopic: (savedCfg.ntfyTopic || '').trim() || 'studystudio-hieusy-h0pyfx',
-        ntfyServer: (savedCfg.ntfyServer || '').trim() || 'https://ntfy.sh',
-        tgToken: (savedCfg.tgToken || '').trim(),
-        tgChatId: (savedCfg.tgChatId || '').trim(),
-      };
       const notesData = (await kvGet(env, 'notes', { notes: [] })).data;
       if (!notesData || !Array.isArray(notesData.notes)) return;
 
@@ -1079,7 +1098,7 @@ export default {
         if (rem && !note.reminded && rem <= nowStr) {
           const [ok, info] = await sendNativeWebPushAll(env, 'Nhắc nhở', (note.title || 'Nhiệm vụ Study Studio'), note.id);
           note.reminded = true;
-          note.remindedStatus = ok ? info : 'Chưa bật push';
+          note.remindedStatus = ok ? info : ('Lỗi: ' + info);
           changed = true;
         }
       }
