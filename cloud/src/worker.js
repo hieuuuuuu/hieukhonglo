@@ -158,7 +158,120 @@ async function getAiCfg(env) {
   return cfg;
 }
 
-// ===================== PHONE PUSH (ntfy / Telegram) =====================
+// ===================== NATIVE WEB PUSH (RFC 8291 aes128gcm + RFC 8292 VAPID — 0 app bên thứ 3!) =====================
+function b64uEncode(bytes) {
+  let bin = '';
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+function b64uDecode(str) {
+  const pad = '='.repeat((4 - (str.length % 4)) % 4);
+  const bin = atob(String(str || '').replace(/-/g, '+').replace(/_/g, '/') + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function concatU8(...parts) {
+  const len = parts.reduce((a, b) => a + b.length, 0);
+  const out = new Uint8Array(len);
+  let off = 0;
+  for (const p of parts) { out.set(p, off); off += p.length; }
+  return out;
+}
+
+async function getOrCreateVapidKeys(env) {
+  const { data } = await kvGet(env, 'vapid_keys', null);
+  if (data && data.publicKey && data.privateJwk) return data;
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const pubRaw = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+  const privJwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  const keys = { publicKey: b64uEncode(pubRaw), privateJwk: privJwk };
+  await kvSet(env, 'vapid_keys', keys);
+  return keys;
+}
+
+async function buildVapidAuth(endpoint, vapid) {
+  const aud = new URL(endpoint).origin;
+  const enc = new TextEncoder();
+  const hdr = b64uEncode(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const pay = b64uEncode(enc.encode(JSON.stringify({ aud, exp: Math.floor(Date.now() / 1000) + 43200, sub: 'mailto:hieusy@studystudio.app' })));
+  const signingInput = enc.encode(`${hdr}.${pay}`);
+  const privKey = await crypto.subtle.importKey('jwk', vapid.privateJwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privKey, signingInput));
+  return `vapid t=${hdr}.${pay}.${b64uEncode(sig)}, k=${vapid.publicKey}`;
+}
+
+async function hkdfDerive(ikmBytes, saltBytes, infoBytes, length) {
+  const key = await crypto.subtle.importKey('raw', ikmBytes, 'HKDF', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: saltBytes, info: infoBytes }, key, length * 8);
+  return new Uint8Array(bits);
+}
+
+async function encryptWebPushPayload(sub, payloadStr) {
+  const enc = new TextEncoder();
+  const userPubBytes = b64uDecode(sub.keys.p256dh);
+  const userAuthBytes = b64uDecode(sub.keys.auth);
+  const userPubKey = await crypto.subtle.importKey('raw', userPubBytes, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const ephPubBytes = new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey));
+  const sharedSecret = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: userPubKey }, eph.privateKey, 256));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+
+  const keyInfo = concatU8(enc.encode('WebPush: info\0'), userPubBytes, ephPubBytes);
+  const ikm = await hkdfDerive(sharedSecret, userAuthBytes, keyInfo, 32);
+  const cek = await hkdfDerive(ikm, salt, enc.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdfDerive(ikm, salt, enc.encode('Content-Encoding: nonce\0'), 12);
+
+  const aesKey = await crypto.subtle.importKey('raw', cek, { name: 'AES-GCM' }, false, ['encrypt']);
+  const plaintext = concatU8(enc.encode(payloadStr), new Uint8Array([2]));
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, aesKey, plaintext));
+
+  const rs = new Uint8Array(4);
+  new DataView(rs.buffer).setUint32(0, 4096, false);
+  return concatU8(salt, rs, new Uint8Array([ephPubBytes.length]), ephPubBytes, ciphertext);
+}
+
+async function sendNativeWebPushAll(env, title, body, noteId = '') {
+  const { data } = await kvGet(env, 'push_subs', []);
+  const subs = Array.isArray(data) ? data : [];
+  if (!subs.length) return [false, 'Chưa đăng ký thiết bị nhận thông báo (mở app trên ĐT rồi bấm Bật chuông báo nhé)'];
+  const vapid = await getOrCreateVapidKeys(env);
+  const cleanBody = String(body || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220) || 'Đã tới giờ nhắc nhở!';
+  const payloadStr = JSON.stringify({ title: String(title || 'Nhắc nhở'), body: cleanBody, noteId: String(noteId || '') });
+  let sent = 0;
+  let lastErr = '';
+  const alive = [];
+  for (const sub of subs) {
+    if (!sub || !sub.endpoint || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) continue;
+    try {
+      const authHdr = await buildVapidAuth(sub.endpoint, vapid);
+      const encBody = await encryptWebPushPayload(sub, payloadStr);
+      const r = await fetch(sub.endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: authHdr,
+          'Content-Encoding': 'aes128gcm',
+          'Content-Type': 'application/octet-stream',
+          TTL: '86400',
+          Urgency: 'high',
+        },
+        body: encBody,
+      });
+      if (r.status === 404 || r.status === 410) continue; // subscription expired
+      alive.push(sub);
+      if (r.ok || r.status === 201) sent++;
+      else lastErr = `HTTP ${r.status}`;
+    } catch (e) {
+      alive.push(sub);
+      lastErr = e.message || 'err';
+    }
+  }
+  if (alive.length !== subs.length) await kvSet(env, 'push_subs', alive);
+  return [sent > 0, sent > 0 ? `Đã đẩy thông báo trực tiếp tới ${sent} thiết bị!` : (`Không gửi được (${lastErr || 'chưa có thiết bị'})`)];
+}
+
+// ===================== PHONE PUSH (ntfy / Telegram legacy fallback) =====================
 async function sendPhonePush(title, body, cfg) {
   const prov = String(cfg.provider || 'ntfy').toLowerCase();
   const cleanBody = String(body || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500)
@@ -650,6 +763,11 @@ export default {
           headers: { 'Content-Type': meta.mime || 'application/octet-stream', 'Cache-Control': 'private, max-age=3600' },
         });
       }
+      if (path === '/api/push-public-key') {
+        const vapid = await getOrCreateVapidKeys(env);
+        const subs = (await kvGet(env, 'push_subs', [])).data || [];
+        return jsonRes({ ok: true, publicKey: vapid.publicKey, subCount: Array.isArray(subs) ? subs.length : 0 });
+      }
       if (path === '/api/sc-search') {
         try {
           const items = await searchSoundCloud(url.searchParams.get('q') || '', url.searchParams.get('type') || 'tracks');
@@ -700,13 +818,49 @@ export default {
         await kvSet(env, 'notify_config', merged);
         return jsonRes({ ok: true, config: merged });
       }
+      if (path === '/api/push-subscribe') {
+        const body = await req.json().catch(() => ({}));
+        const sub = body && body.subscription;
+        if (!sub || !sub.endpoint || !sub.keys) return jsonRes({ ok: false, error: 'Subscription không hợp lệ' }, 400);
+        const cur = (await kvGet(env, 'push_subs', [])).data;
+        const list = Array.isArray(cur) ? cur.filter((x) => x && x.endpoint && x.endpoint !== sub.endpoint) : [];
+        list.push({ endpoint: sub.endpoint, keys: sub.keys, ua: String(body.ua || '').slice(0, 80), ts: Date.now() });
+        await kvSet(env, 'push_subs', list.slice(-8));
+        return jsonRes({ ok: true, subCount: list.length });
+      }
+      if (path === '/api/note-push-action') {
+        const body = await req.json().catch(() => ({}));
+        const act = String(body.action || '');
+        const noteId = String(body.noteId || '');
+        if (!noteId) return jsonRes({ ok: false });
+        const notesData = (await kvGet(env, 'notes', { notes: [] })).data || { notes: [] };
+        if (!Array.isArray(notesData.notes)) return jsonRes({ ok: false });
+        if (act === 'done') {
+          notesData.notes = notesData.notes.filter((n) => n && n.id !== noteId);
+          await kvSet(env, 'notes', notesData);
+          return jsonRes({ ok: true, action: 'done' });
+        }
+        if (act === 'snooze') {
+          const target = notesData.notes.find((n) => n && n.id === noteId);
+          if (target) {
+            const vn = new Date(Date.now() + 7 * 3600 * 1000 + 15 * 60000);
+            const pad = (n) => String(n).padStart(2, '0');
+            target.reminderAt = `${vn.getUTCFullYear()}-${pad(vn.getUTCMonth() + 1)}-${pad(vn.getUTCDate())}T${pad(vn.getUTCHours())}:${pad(vn.getUTCMinutes())}`;
+            target.reminded = false;
+            target.updatedAt = Date.now();
+            await kvSet(env, 'notes', notesData);
+          }
+          return jsonRes({ ok: true, action: 'snooze' });
+        }
+        return jsonRes({ ok: false });
+      }
       if (path === '/api/notify-test') {
         const body = await req.json().catch(() => ({}));
-        const cfg = (await kvGet(env, 'notify_config', { provider: 'ntfy', ntfyTopic: 'studystudio-hieusy-h0pyfx', ntfyServer: 'https://ntfy.sh' })).data;
-        const [ok, info] = await sendPhonePush(
-          body.title || 'Study Studio Cloud — Test nhắc nhở!',
-          body.message || 'Kết nối Cloud 24/7 thành công! Kể cả khi tắt laptop, nhắc nhở vẫn báo thẳng về Honor Win RT.',
-          cfg
+        const [ok, info] = await sendNativeWebPushAll(
+          env,
+          body.title || 'Nhắc nhở',
+          body.message || 'Test thông báo trực tiếp từ Study Studio (không cần ntfy)!',
+          body.noteId || ''
         );
         return jsonRes({ ok, info });
       }
@@ -893,9 +1047,9 @@ export default {
         if (note.deleted) continue;
         const rem = String(note.reminderAt || '').trim();
         if (rem && !note.reminded && rem <= nowStr) {
-          const [ok, info] = await sendPhonePush('⏰ Deadline: ' + (note.title || 'Nhắc nhở Study Studio'), note.html || 'Đã tới giờ thực hiện nhiệm vụ này!', cfg);
+          const [ok, info] = await sendNativeWebPushAll(env, 'Nhắc nhở', (note.title || 'Nhiệm vụ Study Studio'), note.id);
           note.reminded = true;
-          note.remindedStatus = ok ? info : 'Lỗi gửi';
+          note.remindedStatus = ok ? info : 'Chưa bật push';
           changed = true;
         }
       }

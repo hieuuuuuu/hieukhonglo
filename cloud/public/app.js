@@ -891,6 +891,10 @@
       document.addEventListener('visibilitychange', function () {
         if (!document.hidden) { pollMultiDeviceSync(); checkLocalNoteReminders(); }
       });
+      // Tự động đăng ký Native Web Push 24/7 nếu thiết bị này đã cho phép thông báo (0 cần ntfy!)
+      if ('Notification' in window && Notification.permission === 'granted') {
+        ensureNativePushSubscribed(false);
+      }
     }
     setInterval(checkLocalNoteReminders, 15000);
     setInterval(tick, 500);
@@ -2790,25 +2794,74 @@
     );
   }
 
-  function fireNativeNotification(title, body) {
+  function urlB64ToU8(base64String) {
+    const pad = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const b64 = (base64String + pad).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(b64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  async function ensureNativePushSubscribed(interactive) {
+    try {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+      if (interactive && 'Notification' in window && Notification.permission !== 'granted') {
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') return false;
+      }
+      if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+      const reg = await navigator.serviceWorker.ready;
+      if (!reg || !reg.pushManager) return false;
+      const kr = await fetch('/api/push-public-key');
+      if (!kr.ok) return false;
+      const kj = await kr.json();
+      if (!kj || !kj.publicKey) return false;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlB64ToU8(kj.publicKey)
+        });
+      }
+      if (!sub) return false;
+      await fetch('/api/push-subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription: sub.toJSON(), ua: navigator.userAgent || '' })
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function fireNativeNotification(title, body, noteId) {
     if (!('Notification' in window) || Notification.permission !== 'granted') return false;
     const opts = {
       body: String(body || 'Đã tới giờ nhắc nhở!').slice(0, 220),
       icon: '/icon-192.png',
       badge: '/favicon-32x32.png',
       vibrate: [220, 100, 220],
-      tag: 'study-studio-rem-' + Date.now(),
-      renotify: true
+      silent: false,
+      requireInteraction: true,
+      tag: 'study-studio-rem-' + (noteId || Date.now()),
+      renotify: true,
+      data: { noteId: noteId || '' },
+      actions: noteId ? [
+        { action: 'done', title: 'Hoàn thành' },
+        { action: 'snooze', title: 'Báo lại' }
+      ] : []
     };
     if (navigator.serviceWorker && navigator.serviceWorker.ready) {
       navigator.serviceWorker.ready.then(function (reg) {
-        if (reg && reg.showNotification) reg.showNotification(title || 'Nhắc nhở · Study Studio', opts);
-        else new Notification(title || 'Nhắc nhở · Study Studio', opts);
+        if (reg && reg.showNotification) reg.showNotification(title || 'Nhắc nhở', opts);
+        else new Notification(title || 'Nhắc nhở', opts);
       }).catch(function () {
-        try { new Notification(title || 'Nhắc nhở · Study Studio', opts); } catch (e) {}
+        try { new Notification(title || 'Nhắc nhở', opts); } catch (e) {}
       });
     } else {
-      try { new Notification(title || 'Nhắc nhở · Study Studio', opts); } catch (e) {}
+      try { new Notification(title || 'Nhắc nhở', opts); } catch (e) {}
     }
     return true;
   }
@@ -2823,7 +2876,7 @@
       if (n.deleted || !n.reminderAt || n.reminded) return;
       if (n.reminderAt <= nowStr) {
         const cleanBody = stripHtml(n.html) || 'Kiểm tra ghi chú của bạn trên Study Studio!';
-        fireNativeNotification('🔔 ' + (n.title || 'Nhắc nhở Study Studio'), cleanBody);
+        fireNativeNotification('Nhắc nhở', n.title || cleanBody, n.id);
         toast('🔔 Nhắc nhở: ' + (n.title || cleanBody.slice(0, 40)));
         n.reminded = true;
         changed = true;
@@ -2907,12 +2960,11 @@
         (cur.reminderAt ? '<button type="button" class="btn sm" data-act="remExportIcs" title="Thêm chuông báo vào Lịch mặc định của điện thoại">📅 Lưu Lịch máy</button>' : '') +
       '</div>' +
       '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)">' +
-        '<div class="kicker" style="margin-bottom:4px">📱 Đẩy chuông báo về điện thoại 24/7 (kể cả khi tắt màn hình)</div>' +
-        '<div class="small muted" style="margin-bottom:8px">Cloud tự kiểm tra deadline <b>mỗi phút</b> và bắn thông báo qua app <b>ntfy</b> miễn phí (không cần tạo tài khoản):<br>1) Cài app <b>ntfy</b> trên CH Play · 2) Bấm <b>+</b> → dán mã kênh dưới đây → <b>Subscribe</b>.</div>' +
+        '<div class="kicker" style="margin-bottom:4px">📱 Thông báo trực tiếp của Study Studio (không cần app ngoài)</div>' +
+        '<div class="small muted" style="margin-bottom:8px">Báo trực tiếp kèm nút <b>Hoàn thành</b> / <b>Báo lại (+15p)</b> và dùng <b>âm thanh mặc định</b> của điện thoại kể cả khi đóng app.</div>' +
         '<div class="row wrap" style="gap:6px">' +
-          '<code class="mono" style="background:var(--subtle);padding:6px 10px;border-radius:8px;font-size:12.5px;font-weight:700;flex:1">' + esc((notifyCfg && notifyCfg.ntfyTopic) || 'studystudio-hieusy-h0pyfx') + '</code>' +
-          '<button type="button" class="btn sm" data-act="remCopyNtfy">Copy mã</button>' +
-          '<button type="button" class="btn sm accent" data-act="remTestPush">🔔 Bắn thử ĐT</button>' +
+          '<button type="button" class="btn sm" data-act="remReqPerm">🔔 Kết nối thiết bị này</button>' +
+          '<button type="button" class="btn sm accent" data-act="remTestPush">🔔 Bắn thử thông báo ngay</button>' +
         '</div>' +
       '</div>'
     );
@@ -4481,12 +4533,10 @@
       case 'noteMobileBack': noteMobileEditing = false; render(); break;
       case 'openReminderModal': openReminderModal(); break;
       case 'remReqPerm': {
-        if ('Notification' in window) {
-          Notification.requestPermission().then(function (p) {
-            openReminderModal();
-            toast(p === 'granted' ? 'Đã bật thông báo trên thiết bị này!' : 'Bạn chưa cho phép thông báo');
-          });
-        }
+        ensureNativePushSubscribed(true).then(function (ok) {
+          openReminderModal();
+          toast(ok ? '✓ Đã kết nối thông báo trực tiếp trên thiết bị này!' : 'Hãy cho phép thông báo trong cài đặt trình duyệt nhé');
+        });
         break;
       }
       case 'remPreset': {
@@ -4527,15 +4577,18 @@
       }
       case 'remTestPush': {
         const cur = activeNoteObj();
-        fetch('/api/notify-test', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            title: cur ? ('⏰ Test: ' + (cur.title || 'Deadline Study Studio')) : '⏰ Test chuông báo Study Studio!',
-            message: 'Chuông báo deadline trên điện thoại Honor đã hoạt động 24/7!'
-          })
+        ensureNativePushSubscribed(true).then(function () {
+          return fetch('/api/notify-test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              title: 'Nhắc nhở',
+              message: cur ? (cur.title || 'Test thông báo Study Studio') : 'Test thông báo trực tiếp Study Studio!',
+              noteId: cur ? cur.id : ''
+            })
+          });
         }).then(function (r) { return r.json(); }).then(function (j) {
-          toast(j.ok ? '🔔 Đã bắn chuông báo! Kiểm tra Honor xem rung chưa nhé.' : (j.info || 'Không gửi được'));
+          toast(j.ok ? '🔔 ' + j.info : (j.info || 'Không gửi được'));
         }).catch(function () { toast('Lỗi kết nối tới server'); });
         break;
       }
