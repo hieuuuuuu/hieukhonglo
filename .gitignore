@@ -1,0 +1,15 @@
+# Secrets & private user data (NEVER push to GitHub!)
+data/
+docs/
+cloud/seed_data.sql
+cloud/.wrangler/
+cloud/node_modules/
+node_modules/
+.env
+.env.*
+*.log
+*.tmp
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

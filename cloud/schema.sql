@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS kv_store (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS docs_meta (
+  name TEXT PRIMARY KEY,
+  size INTEGER NOT NULL,
+  mime TEXT NOT NULL,
+  mtime INTEGER NOT NULL,
+  text_content TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS docs_chunks (
+  name TEXT NOT NULL,
+  idx INTEGER NOT NULL,
+  data_b64 TEXT NOT NULL,
+  PRIMARY KEY (name, idx)
+);
