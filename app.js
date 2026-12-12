@@ -2894,6 +2894,9 @@
   }
 
   function checkLocalNoteReminders() {
+    // Trên Cloud: để Cloudflare Cron (chạy mỗi 1 phút 24/7) tự đẩy Native Web Push tới TẤT CẢ thiết bị (Honor + Laptop).
+    // Tuyệt đối không để Laptop đánh dấu reminded=true trước làm Cloud bỏ qua không đẩy về điện thoại!
+    if (isCloudHost) return;
     if (!notesData || !Array.isArray(notesData.notes)) return;
     const now = new Date();
     const pad = function (n) { return String(n).padStart(2, '0'); };

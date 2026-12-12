@@ -261,7 +261,10 @@ async function sendNativeWebPushAll(env, title, body, noteId = '') {
       if (r.status === 404 || r.status === 410) continue; // subscription expired
       alive.push(sub);
       if (r.ok || r.status === 201) sent++;
-      else lastErr = `HTTP ${r.status}`;
+      else {
+        const errBody = await r.text().catch(() => '');
+        lastErr = `HTTP ${r.status} ${errBody.slice(0, 120)}`;
+      }
     } catch (e) {
       alive.push(sub);
       lastErr = e.message || 'err';
