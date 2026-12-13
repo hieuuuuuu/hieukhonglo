@@ -63,8 +63,12 @@
   let scNatureIdx = Math.floor(Math.random() * SC_NATURE_PHOTOS.length);
   let draggedNoteId = null;
   let notesData = { folders: [], notes: [] };
-  let noteViewMode = 'notes'; // 'notes' | 'diary'
+  let noteViewMode = 'notes'; // 'notes' | 'diary' | 'alarms'
   let diaryData = { entries: {} };
+  let alarmData = { alarms: [], tracks: [] };
+  let calExpanded = false;
+  try { calExpanded = localStorage.getItem('swr_cal_exp_v1') === '1'; } catch (e) {}
+  try { const la = JSON.parse(localStorage.getItem('swr_alarms_v1') || 'null'); if (la && Array.isArray(la.alarms)) alarmData = la; } catch (e) {}
   let diaryDate = L.todayISO();
   let diaryCalYear = L.fromISO(diaryDate).getFullYear();
   let diaryCalMonth = L.fromISO(diaryDate).getMonth();
@@ -383,6 +387,66 @@
     return gemThreads.filter(function (t) { return t.id === gemActiveId; })[0] || null;
   }
 
+  function syncAndroidAlarms() {
+    try {
+      if (window.StudyStudioAndroid && typeof window.StudyStudioAndroid.syncAlarms === 'function') {
+        const payload = {
+          alarms: (alarmData && Array.isArray(alarmData.alarms) ? alarmData.alarms : []).filter(function (a) { return a && a.enabled; }),
+          tracks: (alarmData && Array.isArray(alarmData.tracks) ? alarmData.tracks : [])
+        };
+        window.StudyStudioAndroid.syncAlarms(JSON.stringify(payload));
+      }
+    } catch (e) {}
+  }
+
+  async function loadAlarms() {
+    if (!serverOK) return;
+    try {
+      const r = await fetch('/api/alarms');
+      if (r.ok) {
+        const d = await r.json();
+        if (d && Array.isArray(d.alarms)) {
+          alarmData = { alarms: d.alarms, tracks: Array.isArray(d.tracks) ? d.tracks : [] };
+          try { localStorage.setItem('swr_alarms_v1', JSON.stringify(alarmData)); } catch (e) {}
+          syncAndroidAlarms();
+        }
+      }
+    } catch (e) {}
+  }
+
+  function saveAlarmsNow() {
+    try { localStorage.setItem('swr_alarms_v1', JSON.stringify(alarmData)); } catch (e) {}
+    syncAndroidAlarms();
+    if (!serverOK) return;
+    lastLocalWriteAt = Date.now();
+    fetch('/api/alarms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(alarmData)
+    }).then(refreshSyncMetaSnapshot).catch(function () {});
+  }
+
+  function addTrackToAlarmList(item) {
+    if (!item || !item.url) { toast('Chưa có bài nhạc nào đang phát để thêm!'); return; }
+    if (!Array.isArray(alarmData.tracks)) alarmData.tracks = [];
+    const url = String(item.url).trim();
+    const exists = alarmData.tracks.some(function (t) { return t.url === url; });
+    if (exists) {
+      toast('⏰ Bài "' + (item.title || 'SoundCloud') + '" đã có trong danh sách nhạc báo thức rồi!');
+      return;
+    }
+    alarmData.tracks.unshift({
+      id: L.uid('at'),
+      title: String(item.title || 'Bài hát SoundCloud').trim(),
+      artist: String(item.artist || 'SoundCloud').trim(),
+      url: url,
+      thumb: String(item.thumb || '').trim()
+    });
+    saveAlarmsNow();
+    render();
+    toast('⏰ Đã thêm "' + (item.title || 'bài hát') + '" vào danh sách nhạc báo thức!');
+  }
+
   function syncAndroidReminders() {
     try {
       if (window.StudyStudioAndroid && typeof window.StudyStudioAndroid.syncReminders === 'function') {
@@ -653,6 +717,9 @@
       if (m.diary && lastSyncMeta.diary && m.diary > lastSyncMeta.diary && activeId !== 'diaryRte' && activeId !== 'diaryTitleIn') {
         await loadDiary(); changed = true;
       }
+      if (m.alarms && lastSyncMeta.alarms && m.alarms > lastSyncMeta.alarms) {
+        await loadAlarms(); changed = true;
+      }
       if (m.timetable && lastSyncMeta.timetable && m.timetable > lastSyncMeta.timetable) {
         await loadTimetable(); changed = true;
       }
@@ -864,6 +931,11 @@
           syncAndroidReminders();
         }
         if (b.diary && b.diary.entries) diaryData = b.diary;
+        if (b.alarms && Array.isArray(b.alarms.alarms)) {
+          alarmData = { alarms: b.alarms.alarms, tracks: Array.isArray(b.alarms.tracks) ? b.alarms.tracks : [] };
+          try { localStorage.setItem('swr_alarms_v1', JSON.stringify(alarmData)); } catch (e) {}
+          syncAndroidAlarms();
+        }
         if (b.timetable && Array.isArray(b.timetable.entries)) timetable = b.timetable;
         if (b.gym && Array.isArray(b.gym.routines) && b.gym.routines.length) gymData = b.gym;
         if (b.docChats && typeof b.docChats === 'object') docAiMsgs = b.docChats;
@@ -2078,24 +2150,47 @@
 
   function renderEhustCalendar() {
     const t0 = today();
-    const first = new Date(calYear, calMonth, 1);
-    const startOffset = (first.getDay() + 6) % 7; // Mon=0 .. Sun=6
-    const startDate = new Date(calYear, calMonth, 1 - startOffset);
     const cells = [];
-    for (let i = 0; i < 42; i++) {
-      const d = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + i);
-      const iso = L.toISO(d);
-      const isOther = d.getMonth() !== calMonth;
-      const isToday = iso === t0;
-      const isSel = iso === viewDate;
-      const dayList = classesForDate(iso);
-      const hasCls = dayList.some(function (c) { return c.kind !== 'personal'; });
-      const hasPersonal = dayList.some(function (c) { return c.kind === 'personal'; });
-      const hasExam = examsForDate(iso).length > 0;
-      cells.push('<button type="button" class="cal-day' + (isOther ? ' other' : '') + (isToday ? ' today-ring' : '') + (isSel ? ' sel' : '') + '" data-act="pickCalDay" data-date="' + iso + '">' +
-        '<span>' + d.getDate() + '</span>' +
-        '<span class="cal-dots">' + (hasExam ? '<i class="cal-dot exam" title="Ngày thi"></i>' : '') + (hasCls ? '<i class="cal-dot cls" title="Lịch học eHUST"></i>' : '') + (hasPersonal ? '<i class="cal-dot personal" title="Dạy thêm cá nhân"></i>' : '') + '</span>' +
-      '</button>');
+    let headLabel = 'Tháng ' + (calMonth + 1) + ', ' + calYear;
+    if (calExpanded) {
+      const first = new Date(calYear, calMonth, 1);
+      const startOffset = (first.getDay() + 6) % 7; // Mon=0 .. Sun=6
+      const startDate = new Date(calYear, calMonth, 1 - startOffset);
+      for (let i = 0; i < 42; i++) {
+        const d = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + i);
+        const iso = L.toISO(d);
+        const isOther = d.getMonth() !== calMonth;
+        const isToday = iso === t0;
+        const isSel = iso === viewDate;
+        const dayList = classesForDate(iso);
+        const hasCls = dayList.some(function (c) { return c.kind !== 'personal'; });
+        const hasPersonal = dayList.some(function (c) { return c.kind === 'personal'; });
+        const hasExam = examsForDate(iso).length > 0;
+        cells.push('<button type="button" class="cal-day' + (isOther ? ' other' : '') + (isToday ? ' today-ring' : '') + (isSel ? ' sel' : '') + '" data-act="pickCalDay" data-date="' + iso + '">' +
+          '<span>' + d.getDate() + '</span>' +
+          '<span class="cal-dots">' + (hasExam ? '<i class="cal-dot exam" title="Ngày thi"></i>' : '') + (hasCls ? '<i class="cal-dot cls" title="Lịch học eHUST"></i>' : '') + (hasPersonal ? '<i class="cal-dot personal" title="Dạy thêm cá nhân"></i>' : '') + '</span>' +
+        '</button>');
+      }
+    } else {
+      const baseD = L.fromISO(viewDate || t0);
+      const monOffset = (baseD.getDay() + 6) % 7;
+      const monDate = new Date(baseD.getFullYear(), baseD.getMonth(), baseD.getDate() - monOffset);
+      const sunDate = new Date(monDate.getFullYear(), monDate.getMonth(), monDate.getDate() + 6);
+      headLabel = 'Tuần ' + monDate.getDate() + '/' + (monDate.getMonth() + 1) + ' – ' + sunDate.getDate() + '/' + (sunDate.getMonth() + 1);
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(monDate.getFullYear(), monDate.getMonth(), monDate.getDate() + i);
+        const iso = L.toISO(d);
+        const isToday = iso === t0;
+        const isSel = iso === viewDate;
+        const dayList = classesForDate(iso);
+        const hasCls = dayList.some(function (c) { return c.kind !== 'personal'; });
+        const hasPersonal = dayList.some(function (c) { return c.kind === 'personal'; });
+        const hasExam = examsForDate(iso).length > 0;
+        cells.push('<button type="button" class="cal-day' + (isToday ? ' today-ring' : '') + (isSel ? ' sel' : '') + '" data-act="pickCalDay" data-date="' + iso + '">' +
+          '<span>' + d.getDate() + '</span>' +
+          '<span class="cal-dots">' + (hasExam ? '<i class="cal-dot exam" title="Ngày thi"></i>' : '') + (hasCls ? '<i class="cal-dot cls" title="Lịch học eHUST"></i>' : '') + (hasPersonal ? '<i class="cal-dot personal" title="Dạy thêm cá nhân"></i>' : '') + '</span>' +
+        '</button>');
+      }
     }
     const examChips = L.EXAMS.map(function (ex) {
       const dd = ex.date.slice(8, 10) + '/' + ex.date.slice(5, 7);
@@ -2103,8 +2198,9 @@
       return '<button type="button" class="exam-chip' + (viewDate === ex.date ? ' on' : '') + '" data-act="pickCalDay" data-date="' + ex.date + '" title="Xem ngày thi ' + esc(ex.label) + '"><b>' + dd + '</b> ' + esc(shortName) + '</button>';
     }).join('');
     return '<div class="card">' +
-      '<div class="row wrap" style="margin-bottom:10px">' +
+      '<div class="row wrap" style="margin-bottom:10px;gap:6px">' +
         '<button type="button" class="btn sm" data-act="dayToday">Hôm nay</button>' +
+        '<button type="button" class="btn sm ghost" data-act="toggleCalExpand">' + (calExpanded ? 'Thu gọn tuần ▴' : 'Mở rộng tháng ▾') + '</button>' +
         '<span class="spacer"></span>' +
         '<span class="small muted" style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">' +
           '<span style="display:inline-flex;align-items:center;gap:4px"><i class="cal-dot cls"></i>eHUST</span>' +
@@ -2113,18 +2209,18 @@
         '</span>' +
       '</div>' +
       '<div class="cal-head">' +
-        '<button type="button" class="cal-nav" data-act="calPrev" aria-label="Tháng trước">‹</button>' +
-        '<div class="cal-month">Tháng ' + (calMonth + 1) + ', ' + calYear + '</div>' +
-        '<button type="button" class="cal-nav" data-act="calNext" aria-label="Tháng sau">›</button>' +
+        '<button type="button" class="cal-nav" data-act="calPrev" aria-label="' + (calExpanded ? 'Tháng trước' : 'Tuần trước') + '">‹</button>' +
+        '<div class="cal-month">' + headLabel + '</div>' +
+        '<button type="button" class="cal-nav" data-act="calNext" aria-label="' + (calExpanded ? 'Tháng sau' : 'Tuần sau') + '">›</button>' +
       '</div>' +
       '<div class="cal-grid">' +
         ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(function (w) { return '<div class="cal-dow">' + w + '</div>'; }).join('') +
         cells.join('') +
       '</div>' +
-      '<div class="exam-strip">' +
+      (calExpanded ? '<div class="exam-strip">' +
         '<span class="kicker" style="width:100%;margin-bottom:2px">Lịch thi cuối kì &amp; giữa kì (bấm để nhảy nhanh)</span>' +
         examChips +
-      '</div>' +
+      '</div>' : '') +
     '</div>';
   }
 
@@ -2408,6 +2504,26 @@
       saveDiaryNow();
       toast('📖 Edward đã lưu vào Nhật ký ngày ' + L.fmtDate(dIso) + '!');
       return {};
+    } else if (actObj.type === 'add_alarm' && actObj.time) {
+      const tm = String(actObj.time || '').trim().slice(0, 5);
+      if (/^\d{1,2}:\d{2}$/.test(tm)) {
+        const parts = tm.split(':');
+        const hhmm = parts[0].padStart(2, '0') + ':' + parts[1].padStart(2, '0');
+        const al = {
+          id: L.uid('al'),
+          time: hhmm,
+          date: actObj.date && /^\d{4}-\d{2}-\d{2}$/.test(String(actObj.date)) ? String(actObj.date) : '',
+          label: String(actObj.label || 'Báo thức Study Studio').trim(),
+          repeat: actObj.repeat === 'daily' ? 'daily' : 'once',
+          enabled: true,
+          createdAt: Date.now()
+        };
+        if (!Array.isArray(alarmData.alarms)) alarmData.alarms = [];
+        alarmData.alarms.unshift(al);
+        saveAlarmsNow();
+        toast('⏰ Edward đã đặt báo thức ' + hhmm + ' — ' + al.label + '!');
+      }
+      return {};
     } else if (actObj.type === 'plan_gym_day') {
       const planned = planGymForDate(actObj.date || t0, actObj.split || '');
       if (planned) toast('🏋️ Đã lên lịch ' + planned.split + ' vào tab Hôm nay!');
@@ -2542,14 +2658,15 @@
       '<div class="chat-in"><div class="chips" style="justify-content:flex-start;margin:0 0 8px">' +
       [
         { cmd: '/noti ', label: '/noti · Hẹn giờ ĐT' },
+        { cmd: '/alarm ', label: '/alarm · Báo thức' },
         { cmd: '/note ', label: '/note · Ghi chú' },
         { cmd: '/gym ', label: '/gym · Tập Gym' },
-        { cmd: '/me ', label: '/me · Bản thân' },
+        { cmd: '/me ', label: '/me · Nhật ký' },
         { cmd: '/clear', label: '/clear · Xóa chat' }
       ].map(function (c) {
         return '<button type="button" class="chip" style="font-weight:700;border-color:rgba(220,38,38,0.28);color:var(--accent-hover)" data-act="slashChip" data-cmd="' + esc(c.cmd) + '">' + esc(c.label) + '</button>';
       }).join('') +
-      '</div><div class="row"><input type="text" id="chatIn" placeholder="Nhắn Edward hoặc gõ /noti, /note, /gym, /me, /clear..." data-enter="chatSend"><button class="btn primary" data-act="chatSend" ' + (aiThinking ? 'disabled' : '') + '>Gửi</button></div></div></div>';
+      '</div><div class="row"><input type="text" id="chatIn" placeholder="Nhắn Edward hoặc gõ /alarm, /noti, /note, /gym, /me, /clear..." data-enter="chatSend"><button class="btn primary" data-act="chatSend" ' + (aiThinking ? 'disabled' : '') + '>Gửi</button></div></div></div>';
   }
   function scrollChat() { const e = $('#chatMsgs'); if (e) e.scrollTop = e.scrollHeight; }
 
@@ -2693,6 +2810,9 @@
     if (/^\/noti\b/i.test(text)) {
       const rest = text.replace(/^\/noti\b\s*/i, '').trim();
       aiPromptText = '[LỆNH /noti — BẮT BUỘC tạo action add_note với "folder":"Nhiệm vụ" VÀ BẮT BUỘC điền "reminderAt":"YYYY-MM-DDTHH:MM" chính xác theo ngày giờ Việt Nam yêu cầu để hiện ở tab Hôm nay và đẩy chuông thông báo về điện thoại]: ' + rest;
+    } else if (/^\/alarm\b/i.test(text)) {
+      const rest = text.replace(/^\/alarm\b\s*/i, '').trim();
+      aiPromptText = '[LỆNH /alarm — BẮT BUỘC tạo Báo thức bằng action add_alarm với "time":"HH:MM" (24h), "date":"' + L.todayISO() + '" (hoặc ngày mai nếu người dùng nói sáng mai), "label":"...", "repeat":"once" hoặc "daily". TUYỆT ĐỐI KHÔNG dùng add_note]: ' + rest;
     } else if (/^\/note\b/i.test(text)) {
       const rest = text.replace(/^\/note\b\s*/i, '').trim();
       aiPromptText = '[LỆNH /note — BẮT BUỘC lưu vào tab Note bằng action add_note; nếu là deadline/việc cần làm => folder "Nhiệm vụ", nếu là danh sách/kiến thức cá nhân => folder "Cá nhân"]: ' + rest;
@@ -3073,6 +3193,7 @@
           ? '<button type="button" class="btn sm" style="background:rgba(255,255,255,.18);color:#FFFFFF;border-color:rgba(255,255,255,.3)" data-act="scPrev">' + ICON.prev + '</button>' +
             '<button type="button" class="btn sm" style="background:#FFFFFF;color:#B91C1C;font-weight:700" data-act="scTogglePlay" id="scStudioPlayBtn">' + (scIsPlaying ? ICON.pause + ' Tạm dừng' : ICON.play + ' Phát') + '</button>' +
             '<button type="button" class="btn sm" style="background:rgba(255,255,255,.18);color:#FFFFFF;border-color:rgba(255,255,255,.3)" data-act="scNext">' + ICON.next + '</button>' +
+            '<button type="button" class="btn sm" style="background:rgba(255,255,255,.22);color:#FFFFFF;border-color:rgba(255,255,255,.38);font-weight:700" data-act="scAddCurrentToAlarm" title="Thêm bài đang nghe vào danh sách nhạc báo thức">⏰ Đặt nhạc báo thức</button>' +
             '<button type="button" class="btn sm" style="background:rgba(255,255,255,.14);color:#FFFFFF;border-color:rgba(255,255,255,.25)" data-act="restoreDockFromEdge">Trình phát</button>' +
             '<button type="button" class="btn sm" style="background:rgba(255,255,255,.12);color:#FFFFFF;border-color:rgba(255,255,255,.22)" data-act="scStop" title="Tắt nhạc">✕</button>'
           : '') +
@@ -3092,6 +3213,7 @@
             '</div>' +
             '<button type="button" class="btn sm primary" data-act="scPlayFocusRes" data-idx="' + idx + '" title="Phát ngay">' + ICON.play + '</button>' +
             '<button type="button" class="btn sm" data-act="scOpenAddToPlModal" data-idx="' + idx + '" title="Thêm vào Playlist">+ Playlist</button>' +
+            '<button type="button" class="btn sm ghost" data-act="scAddSearchToAlarm" data-idx="' + idx + '" title="Thêm vào nhạc báo thức">⏰</button>' +
             '<button type="button" class="btn sm ghost" data-act="scSaveFocusRes" data-idx="' + idx + '" title="Lưu thành kênh 1 chạm">★</button>' +
           '</div>';
         }).join('') + '</div>' : renderScNatureShowcase());
@@ -3161,6 +3283,7 @@
                     '<div class="small muted" style="font-size:11px">' + esc(t.artist || 'SoundCloud') + '</div>' +
                   '</div>' +
                   '<button type="button" class="btn sm ghost" data-act="scPlayCustomTrack" data-id="' + esc(pl.id) + '" data-ti="' + ti + '" title="Phát">' + ICON.play + '</button>' +
+                  '<button type="button" class="btn sm ghost" data-act="scAddPlTrackToAlarm" data-id="' + esc(pl.id) + '" data-ti="' + ti + '" title="Thêm vào nhạc báo thức">⏰</button>' +
                   '<a class="btn sm ghost" href="' + esc(t.url) + '" target="_blank" rel="noopener" title="Mở trên SoundCloud" style="padding:4px 6px">↗</a>' +
                   '<button type="button" class="btn sm ghost danger" data-act="scDelTrackFromPl" data-id="' + esc(pl.id) + '" data-ti="' + ti + '" title="Bỏ khỏi playlist">✕</button>' +
                 '</div>';
@@ -3643,6 +3766,49 @@
     }).join('');
   }
 
+  function viewAlarmsInner() {
+    const alarms = Array.isArray(alarmData.alarms) ? alarmData.alarms : [];
+    const tracks = Array.isArray(alarmData.tracks) ? alarmData.tracks : [];
+    const alarmsHtml = alarms.length ? alarms.map(function (al) {
+      return '<div class="row" style="padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:' + (al.enabled ? '#FFFFFF' : 'var(--surface-2)') + ';opacity:' + (al.enabled ? '1' : '.62') + ';gap:12px">' +
+        '<div style="min-width:74px;font-size:26px;font-weight:800;letter-spacing:-.02em;color:' + (al.enabled ? 'var(--accent-hover)' : 'var(--muted)') + '">' + esc(al.time || '06:30') + '</div>' +
+        '<div style="flex:1;min-width:0">' +
+          '<div style="font-weight:700;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(al.label || 'Báo thức') + '</div>' +
+          '<div class="small muted">' + (al.repeat === 'daily' ? 'Lặp hằng ngày' : (al.date ? 'Ngày ' + L.fmtDate(al.date) : '1 lần')) + ' · Nhạc SoundCloud ngẫu nhiên</div>' +
+        '</div>' +
+        '<button type="button" class="btn sm ' + (al.enabled ? 'primary' : '') + '" data-act="toggleAlarm" data-id="' + esc(al.id) + '">' + (al.enabled ? 'Đang bật' : 'Đã tắt') + '</button>' +
+        '<button type="button" class="btn sm ghost danger" data-act="deleteAlarm" data-id="' + esc(al.id) + '" title="Xóa báo thức">✕</button>' +
+      '</div>';
+    }).join('') : '<div class="empty small" style="padding:22px 12px">Chưa có báo thức nào. Bấm <b>+ Thêm báo thức</b> hoặc gõ <code>/alarm 6h30 dậy ôn Signal</code> ở tab Edward nhé!</div>';
+
+    const tracksHtml = tracks.length ? tracks.map(function (t, idx) {
+      return '<div class="row" style="padding:8px 10px;border:1px solid var(--line);border-radius:10px;gap:8px;background:#FFFFFF">' +
+        scThumbHtml(t.thumb, true) +
+        '<div style="flex:1;min-width:0">' +
+          '<div style="font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(t.title) + '</div>' +
+          '<div class="small muted" style="font-size:11.5px">' + esc(t.artist || 'SoundCloud') + '</div>' +
+        '</div>' +
+        '<button type="button" class="btn sm ghost" data-act="playAlarmTrack" data-idx="' + idx + '" title="Nghe thử">' + ICON.play + '</button>' +
+        '<button type="button" class="btn sm ghost danger" data-act="delAlarmTrack" data-idx="' + idx + '" title="Xóa khỏi list báo thức">✕</button>' +
+      '</div>';
+    }).join('') : '<div class="small muted" style="padding:10px 2px">Chưa có bài nhạc báo thức nào — sang tab <b>SoundCloud</b> nghe bài nào thích thì bấm nút <b>⏰ Đặt nhạc báo thức</b> nhé!</div>';
+
+    return '<div style="display:flex;flex-direction:column;gap:14px;padding:4px 2px">' +
+      '<div class="row wrap" style="gap:8px">' +
+        '<div><div class="kicker">Báo thức thông minh · Nhạc SoundCloud ngẫu nhiên</div><h2 style="margin:2px 0 0;font-size:20px">⏰ Báo thức</h2></div>' +
+        '<span class="spacer"></span>' +
+        '<button type="button" class="btn primary sm" data-act="openAddAlarm">+ Thêm báo thức</button>' +
+      '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:8px">' + alarmsHtml + '</div>' +
+      '<div style="border-top:1px dashed var(--line);padding-top:12px">' +
+        '<div class="row" style="margin-bottom:8px">' +
+          '<div><div class="kicker">Nhạc chuông SoundCloud (' + tracks.length + ' bài)</div><div class="small muted">Khi báo thức kêu sẽ tự động phát ngẫu nhiên 1 bài trong danh sách này</div></div>' +
+        '</div>' +
+        '<div style="display:flex;flex-direction:column;gap:6px">' + tracksHtml + '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
   function viewNotes() {
     const allLive = (notesData.notes || []).filter(function (n) { return !n.deleted; });
     const favCnt = allLive.filter(function (n) { return n.fav; }).length;
@@ -3650,6 +3816,7 @@
     const trashCnt = (notesData.notes || []).filter(function (n) { return n.deleted; }).length;
     const folders = Array.isArray(notesData.folders) ? notesData.folders : [];
     const diaryTotal = diaryWrittenDates().length;
+    const alarmOnCnt = (Array.isArray(alarmData.alarms) ? alarmData.alarms : []).filter(function (a) { return a && a.enabled; }).length;
     const filtered = getFilteredNotes();
     let cur = activeNoteObj();
     if (!cur || filtered.every(function (x) { return x.id !== cur.id; })) {
@@ -3661,6 +3828,7 @@
     const col1 = '<aside class="notes-nav">' +
       '<button type="button" class="btn primary" style="width:100%" data-act="newNote">+ Ghi chú mới</button>' +
       '<button type="button" class="notes-diary-btn ' + (noteViewMode === 'diary' ? 'on' : '') + '" data-act="openNoteDiaryMode"><span>📖 Nhật ký (Diary)</span><span class="small" style="opacity:.85">' + diaryTotal + ' ngày</span></button>' +
+      '<button type="button" class="notes-diary-btn ' + (noteViewMode === 'alarms' ? 'on' : '') + '" data-act="openNoteAlarmMode"><span>⏰ Báo thức</span><span class="small" style="opacity:.85">' + alarmOnCnt + ' bật</span></button>' +
       '<div class="notes-tiles">' +
         '<button type="button" class="notes-tile ' + (noteViewMode === 'notes' && noteFilter === 'all' ? 'on' : '') + '" data-act="setNoteFilter" data-f="all"><b>' + allLive.length + '</b><span>Tất cả</span></button>' +
         '<button type="button" class="notes-tile ' + (noteViewMode === 'notes' && noteFilter === 'fav' ? 'on' : '') + '" data-act="setNoteFilter" data-f="fav"><b>' + favCnt + '</b><span>Yêu thích</span></button>' +
@@ -3679,9 +3847,12 @@
       '</div>' +
     '</aside>';
 
-    // Khi chọn Nhật ký (Diary) bên thanh trái -> hiển thị đầy đủ Diary Studio ngay bên phải!
+    // Khi chọn Nhật ký (Diary) hoặc Báo thức bên thanh trái -> hiển thị đầy đủ ngay bên phải!
     if (noteViewMode === 'diary') {
       return '<div class="card notes-shell diary-mode">' + col1 + '<div class="notes-diary-embed">' + viewDiaryInner() + '</div></div>';
+    }
+    if (noteViewMode === 'alarms') {
+      return '<div class="card notes-shell diary-mode">' + col1 + '<div class="notes-diary-embed">' + viewAlarmsInner() + '</div></div>';
     }
 
     // Cột 2: Danh sách ghi chú
@@ -4554,8 +4725,22 @@
       case 'dayNext': viewDate = L.addDays(viewDate, 1); calYear = L.fromISO(viewDate).getFullYear(); calMonth = L.fromISO(viewDate).getMonth(); render(); break;
       case 'dayToday': viewDate = today(); calYear = L.fromISO(viewDate).getFullYear(); calMonth = L.fromISO(viewDate).getMonth(); render(); break;
       case 'pickCalDay': viewDate = ds.date; calYear = L.fromISO(viewDate).getFullYear(); calMonth = L.fromISO(viewDate).getMonth(); render(); break;
-      case 'calPrev': calMonth--; if (calMonth < 0) { calMonth = 11; calYear--; } render(); break;
-      case 'calNext': calMonth++; if (calMonth > 11) { calMonth = 0; calYear++; } render(); break;
+      case 'toggleCalExpand': {
+        calExpanded = !calExpanded;
+        try { localStorage.setItem('swr_cal_exp_v1', calExpanded ? '1' : '0'); } catch (e) {}
+        render();
+        break;
+      }
+      case 'calPrev': {
+        if (calExpanded) { calMonth--; if (calMonth < 0) { calMonth = 11; calYear--; } }
+        else { viewDate = L.addDays(viewDate || today(), -7); calYear = L.fromISO(viewDate).getFullYear(); calMonth = L.fromISO(viewDate).getMonth(); }
+        render(); break;
+      }
+      case 'calNext': {
+        if (calExpanded) { calMonth++; if (calMonth > 11) { calMonth = 0; calYear++; } }
+        else { viewDate = L.addDays(viewDate || today(), 7); calYear = L.fromISO(viewDate).getFullYear(); calMonth = L.fromISO(viewDate).getMonth(); }
+        render(); break;
+      }
       case 'openAddClass': openAddClassModal(); break;
       case 'saveNewClass': {
         const name = (($('#ttName') || {}).value || '').trim();
@@ -5022,6 +5207,74 @@
       }
       case 'setNoteFilter': noteViewMode = 'notes'; noteFilter = ds.f; noteMobileEditing = false; render(); break;
       case 'openNoteDiaryMode': noteViewMode = 'diary'; render(); break;
+      case 'openNoteAlarmMode': noteViewMode = 'alarms'; render(); break;
+      case 'scAddCurrentToAlarm': {
+        ensureSoundCloudState();
+        const sc = S.soundcloud;
+        if (!sc.activeUrl) { toast('Hãy phát một bài nhạc trên SoundCloud trước nhé!'); break; }
+        addTrackToAlarmList({ title: scNowTrack || sc.activeLabel || 'SoundCloud', artist: 'SoundCloud', url: sc.activeUrl, thumb: '' });
+        break;
+      }
+      case 'scAddSearchToAlarm': {
+        const item = scSearchResults[+ds.idx];
+        if (item) addTrackToAlarmList(item);
+        break;
+      }
+      case 'scAddPlTrackToAlarm': {
+        ensureSoundCloudState();
+        const pl = (S.soundcloud.playlists || []).filter(function (p) { return p.id === ds.id; })[0];
+        const tr = pl && pl.tracks ? pl.tracks[+ds.ti] : null;
+        if (tr) addTrackToAlarmList(tr);
+        break;
+      }
+      case 'openAddAlarm': {
+        openModal(
+          '<div class="row" style="margin-bottom:12px"><div><div class="kicker">Báo thức SoundCloud</div><h2 style="margin:0;font-size:18px">⏰ Thêm báo thức mới</h2></div><span class="spacer"></span><button type="button" class="btn sm" data-act="closeModal">Đóng</button></div>' +
+          '<div class="form-grid">' +
+            '<label class="kicker">Giờ báo thức</label>' +
+            '<input type="time" id="alTimeIn" value="06:30" style="font-size:20px;font-weight:700" />' +
+            '<label class="kicker">Nhãn báo thức</label>' +
+            '<input type="text" id="alLabelIn" placeholder="VD: Dậy ôn Signal Processing" />' +
+            '<label class="kicker">Lặp lại</label>' +
+            '<select id="alRepeatIn"><option value="once">1 lần</option><option value="daily">Hằng ngày</option></select>' +
+          '</div>' +
+          '<div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><button type="button" class="btn sm" data-act="closeModal">Hủy</button><button type="button" class="btn primary" data-act="saveNewAlarm">⏰ Lưu báo thức</button></div>'
+        );
+        break;
+      }
+      case 'saveNewAlarm': {
+        const tm = (($('#alTimeIn') || {}).value || '').trim();
+        if (!tm) { toast('Chọn giờ báo thức trước nhé!'); break; }
+        const lbl = (($('#alLabelIn') || {}).value || '').trim() || 'Báo thức Study Studio';
+        const rep = (($('#alRepeatIn') || {}).value || 'once');
+        if (!Array.isArray(alarmData.alarms)) alarmData.alarms = [];
+        alarmData.alarms.unshift({ id: L.uid('al'), time: tm, date: '', label: lbl, repeat: rep, enabled: true, createdAt: Date.now() });
+        saveAlarmsNow();
+        closeModal();
+        render();
+        toast('⏰ Đã đặt báo thức lúc ' + tm + '!');
+        break;
+      }
+      case 'toggleAlarm': {
+        const al = (alarmData.alarms || []).filter(function (a) { return a.id === ds.id; })[0];
+        if (al) { al.enabled = !al.enabled; saveAlarmsNow(); render(); }
+        break;
+      }
+      case 'deleteAlarm': {
+        alarmData.alarms = (alarmData.alarms || []).filter(function (a) { return a.id !== ds.id; });
+        saveAlarmsNow(); render(); toast('Đã xóa báo thức');
+        break;
+      }
+      case 'playAlarmTrack': {
+        const tr = (alarmData.tracks || [])[+ds.idx];
+        if (tr) loadSoundCloudInput(tr.url, 'direct', { saveChannel: false, title: tr.title, autoPlay: true });
+        break;
+      }
+      case 'delAlarmTrack': {
+        alarmData.tracks = (alarmData.tracks || []).filter(function (_, i) { return i !== +ds.idx; });
+        saveAlarmsNow(); render(); toast('Đã bỏ khỏi danh sách nhạc báo thức');
+        break;
+      }
       case 'scQuickPreset': {
         const p = SC_QUICK_PRESETS[+ds.idx];
         if (p) loadSoundCloudInput(p.url, 'direct', { saveChannel: false, title: p.label, autoPlay: true });
@@ -5992,6 +6245,23 @@
     }
     draggedNoteId = null;
   });
+
+  // Xử lý nút Back trên Android APK: đóng popup/modal trước, rồi luôn quay về tab đầu tiên (Hôm nay)
+  window.__ssHandleBack = function () {
+    const ov = $('#overlay');
+    if (ov && ov.innerHTML.trim()) { closeModal(); return true; }
+    const ms = $('#mobileMoreSheet');
+    if (ms && !ms.classList.contains('hidden')) { ms.classList.add('hidden'); return true; }
+    if (pomoFsOpen) { pomoFsOpen = false; render(); return true; }
+    if (examActive) { examActive = null; render(); return true; }
+    if (tab !== 'home') {
+      tab = 'home';
+      render();
+      try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
+      return true;
+    }
+    return false;
+  };
 
   boot();
 })();

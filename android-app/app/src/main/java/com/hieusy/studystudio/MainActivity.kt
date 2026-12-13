@@ -58,6 +58,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun syncAlarms(jsonStr: String) {
+            persistAuthCookie()
+            AlarmScheduler.syncAlarms(applicationContext, jsonStr)
+        }
+
+        @JavascriptInterface
         fun printPage(jobName: String) {
             runOnUiThread {
                 val pm = getSystemService(Context.PRINT_SERVICE) as PrintManager
@@ -75,6 +81,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         ReminderScheduler.ensureChannel(this)
+        AlarmScheduler.ensureAlarmChannel(this)
         ReminderSyncWorker.enqueuePeriodic(this)
         requestNotificationPermissionIfNeeded()
 
@@ -147,7 +154,11 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) webView.goBack() else finish()
+                webView.evaluateJavascript("window.__ssHandleBack ? window.__ssHandleBack() : false") { res ->
+                    if (res != "true") {
+                        runOnUiThread { finish() }
+                    }
+                }
             }
         })
 

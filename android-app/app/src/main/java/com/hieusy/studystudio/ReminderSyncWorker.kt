@@ -48,6 +48,23 @@ class ReminderSyncWorker(context: Context, params: WorkerParameters) : Worker(co
                 ReminderScheduler.syncAll(applicationContext, active.toString())
             }
             conn.disconnect()
+
+            // Đồng bộ thêm danh sách Báo thức & nhạc SoundCloud báo thức từ Cloud
+            try {
+                val alUrl = URL("${ReminderScheduler.BASE_URL}/api/alarms")
+                val alConn = (alUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    setRequestProperty("Cookie", cookie)
+                }
+                if (alConn.responseCode == 200) {
+                    val alText = alConn.inputStream.bufferedReader().use { it.readText() }
+                    AlarmScheduler.syncAlarms(applicationContext, alText)
+                }
+                alConn.disconnect()
+            } catch (_: Exception) {}
+
             Result.success()
         } catch (_: Exception) {
             Result.retry()

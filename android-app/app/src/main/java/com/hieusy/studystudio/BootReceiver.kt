@@ -10,6 +10,7 @@ class BootReceiver : BroadcastReceiver() {
             intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
             ReminderScheduler.rescheduleSaved(context)
+            AlarmScheduler.rescheduleSaved(context)
             ReminderSyncWorker.enqueuePeriodic(context)
         }
     }

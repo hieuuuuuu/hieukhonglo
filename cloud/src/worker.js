@@ -338,9 +338,11 @@ function buildSystemPrompt(stateSummary, docSnippets, memories) {
     + '7) Lên lịch tập Gym vào tab Hôm nay (khi người dùng bảo hôm nay/ngày mai sẽ đi tập gym — để trống "split" để app tự chọn buổi tiếp theo sau buổi gần nhất):\n```action\n{"type":"plan_gym_day","date":"YYYY-MM-DD","split":""}\n```\n'
     + '8) Tạo Ghi chú / Lời nhắc / Deadline vào tab Note (QUAN TRỌNG: nếu là deadline, việc cần làm hoặc lời nhắc như mang quần áo về, mua đồ, nộp bài... BẮT BUỘC đặt "folder":"Nhiệm vụ" để hiện ở tab Hôm nay & tick xong tự xóa; còn danh sách lưu trữ cá nhân như list podcast, phim, sách, ý tưởng... BẮT BUỘC đặt "folder":"Cá nhân"):\n```action\n{"type":"add_note","folder":"Nhiệm vụ","title":"Tiêu đề ngắn","body":"Nội dung ghi chú","reminderAt":"YYYY-MM-DDTHH:MM"}\n```\n'
     + '9) Ghi vào Nhật ký (Diary) của ngày hôm nay (BẮT BUỘC dùng khi người dùng nói "viết vào nhật ký / nhật kí / diary", "lưu vào nhật ký", hoặc dùng lệnh `/me` — TUYỆT ĐỐI KHÔNG nhầm sang `add_note`! Quy tắc ĐẶT TÊN: `"title"` phải SIÊU NGẮN GỌN chỉ 2–5 từ, không viết "Nhật ký ngày...", VD: `"Suy ngẫm Neuralink"`, `"Tối mệt nhẹ"`, `"Chạy deadline Signal"`):\n```action\n{"type":"add_diary","date":"YYYY-MM-DD","title":"2-5 từ ngắn gọn","body":"Nội dung trải lòng","mood":"calm"}\n```\n'
+    + '10) Đặt Báo thức phát nhạc SoundCloud (CHỈ dùng khi người dùng gõ lệnh `/alarm ...`, KHÔNG tự tạo khi chỉ nhắc việc bình thường! `"time"` dạng `"HH:MM"` 24h, `"repeat"` là `"once"` hoặc `"daily"`):\n```action\n{"type":"add_alarm","time":"06:30","date":"YYYY-MM-DD","label":"Dậy ôn Signal","repeat":"once"}\n```\n'
     + 'HỖ TRỢ LỆNH NHANH SLASH COMMANDS (nếu có tag đầu câu thì BẮT BUỘC thực hiện đúng đích; nếu KHÔNG có tag thì tự đọc hiểu và chọn hành động phù hợp):\n'
     + '- `/note ...` => BẮT BUỘC tạo `add_note` (deadline/việc cần làm => folder `"Nhiệm vụ"`, danh sách cá nhân => folder `"Cá nhân"`).\n'
     + '- `/noti ...` => BẮT BUỘC tạo `add_note` với `"folder":"Nhiệm vụ"` VÀ BẮT BUỘC điền `"reminderAt":"YYYY-MM-DDTHH:MM"` chính xác theo ngày giờ người dùng yêu cầu để hiện ở tab Hôm nay & bắn thông báo về điện thoại.\n'
+    + '- `/alarm ...` => BẮT BUỘC tạo Báo thức `add_alarm` (CHỈ lệnh `/alarm` mới tạo báo thức kêu nhạc SoundCloud; KHÔNG dùng `add_note`).\n'
     + '- `/gym ...` => BẮT BUỘC ghi nhận `log_gym` (nếu kể bài tập/tạ) hoặc `plan_gym_day` (nếu bảo hôm nay/mai đi tập).\n'
     + '- `/me ...` HOẶC có chữ "nhật ký / nhật kí / diary" => BẮT BUỘC lưu vào Nhật ký `add_diary` đúng ngày hôm nay (`YYYY-MM-DD`) với `"title"` siêu ngắn 2–5 từ, KHÔNG dùng `add_note`.\n'
     + 'LƯU Ý: Chỉ thêm khối ```action``` khi thật sự cần thực hiện hành động; đừng bao giờ giải thích về khối action.\n\n'
@@ -666,7 +668,7 @@ export default {
           env.DB.prepare('SELECT name, size, mtime FROM docs_meta ORDER BY name ASC').all(),
         ]);
         const kv = {};
-        const syncMeta = { state: 0, notes: 0, diary: 0, timetable: 0, memory: 0, gym: 0 };
+        const syncMeta = { state: 0, notes: 0, diary: 0, alarms: 0, timetable: 0, memory: 0, gym: 0 };
         for (const r of (kvRows || [])) {
           try { kv[r.key] = JSON.parse(r.value); } catch {}
           if (r.key in syncMeta) syncMeta[r.key] = r.updated_at || 0;
@@ -678,6 +680,7 @@ export default {
           state: kv.state || {},
           notes: kv.notes || { folders: [], notes: [] },
           diary: kv.diary || { entries: {} },
+          alarms: kv.alarms || { alarms: [], tracks: [] },
           timetable: kv.timetable || { entries: [], syncedAt: '' },
           gym: kv.gym || null,
           docChats: kv.doc_chats || {},
@@ -704,6 +707,7 @@ export default {
       if (path === '/api/gemini-threads') return jsonRes((await kvGet(env, 'gemini_threads', { threads: [] })).data);
       if (path === '/api/notes') return jsonRes((await kvGet(env, 'notes', { folders: ['Học tập', 'Deadline', 'Cá nhân', 'Ý tưởng'], notes: [] })).data);
       if (path === '/api/diary') return jsonRes((await kvGet(env, 'diary', { entries: {} })).data);
+      if (path === '/api/alarms') return jsonRes((await kvGet(env, 'alarms', { alarms: [], tracks: [] })).data);
       if (path === '/api/gym') return jsonRes((await kvGet(env, 'gym', {})).data);
       if (path === '/api/doc-chats') return jsonRes((await kvGet(env, 'doc_chats', {})).data);
       if (path === '/api/timetable') return jsonRes((await kvGet(env, 'timetable', { entries: [], syncedAt: '' })).data);
@@ -715,7 +719,7 @@ export default {
       }
       if (path === '/api/sync-meta') {
         const { results } = await env.DB.prepare('SELECT key, updated_at FROM kv_store').all();
-        const meta = { state: 0, notes: 0, diary: 0, timetable: 0, memory: 0, gym: 0 };
+        const meta = { state: 0, notes: 0, diary: 0, alarms: 0, timetable: 0, memory: 0, gym: 0 };
         for (const r of (results || [])) if (r.key in meta) meta[r.key] = r.updated_at || 0;
         return jsonRes(meta);
       }
@@ -859,6 +863,7 @@ export default {
         return jsonRes({ ok: true });
       }
       if (path === '/api/diary') { await kvSet(env, 'diary', await req.json()); return jsonRes({ ok: true }); }
+      if (path === '/api/alarms') { await kvSet(env, 'alarms', await req.json()); return jsonRes({ ok: true }); }
       if (path === '/api/gym') { await kvSet(env, 'gym', await req.json()); return jsonRes({ ok: true }); }
       if (path === '/api/doc-chats') { await kvSet(env, 'doc_chats', await req.json()); return jsonRes({ ok: true }); }
       if (path === '/api/timetable') { await kvSet(env, 'timetable', await req.json()); return jsonRes({ ok: true }); }
