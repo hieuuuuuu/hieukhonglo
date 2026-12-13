@@ -383,6 +383,17 @@
     return gemThreads.filter(function (t) { return t.id === gemActiveId; })[0] || null;
   }
 
+  function syncAndroidReminders() {
+    try {
+      if (window.StudyStudioAndroid && typeof window.StudyStudioAndroid.syncReminders === 'function') {
+        const list = (notesData && Array.isArray(notesData.notes) ? notesData.notes : [])
+          .filter(function (n) { return n && !n.deleted && n.reminderAt && !n.reminded; })
+          .map(function (n) { return { id: String(n.id || ''), title: String(n.title || 'Nhiệm vụ Study Studio'), reminderAt: String(n.reminderAt || '') }; });
+        window.StudyStudioAndroid.syncReminders(JSON.stringify(list));
+      }
+    } catch (e) {}
+  }
+
   async function loadNotes() {
     if (!serverOK) return;
     try {
@@ -395,6 +406,7 @@
             const first = notesData.notes.filter(function (n) { return !n.deleted; })[0];
             if (first) noteActiveId = first.id;
           }
+          syncAndroidReminders();
         }
       }
     } catch (e) {}
@@ -409,6 +421,7 @@
   }
 
   function saveNotesNow() {
+    syncAndroidReminders();
     if (!serverOK) return;
     lastLocalWriteAt = Date.now();
     fetch('/api/notes', {
@@ -848,6 +861,7 @@
             const f = notesData.notes.filter(function (n) { return !n.deleted; })[0];
             if (f) noteActiveId = f.id;
           }
+          syncAndroidReminders();
         }
         if (b.diary && b.diary.entries) diaryData = b.diary;
         if (b.timetable && Array.isArray(b.timetable.entries)) timetable = b.timetable;
@@ -2376,14 +2390,21 @@
       saveNotesNow();
       toast('📝 Edward đã lưu vào Note (' + folder + ')' + (n.reminderAt ? ' · hẹn ' + fmtRemLabel(n.reminderAt) : '') + '!');
       return {};
-    } else if (actObj.type === 'add_diary' && (actObj.body || actObj.title)) {
-      const dIso = actObj.date || t0;
+    } else if (actObj.type === 'add_diary' && (actObj.body || actObj.content || actObj.text || actObj.title)) {
+      const rawDate = String(actObj.date || '').trim();
+      const dIso = (/^\d{4}-\d{2}-\d{2}$/.test(rawDate) && rawDate.slice(0, 4) === t0.slice(0, 4)) ? rawDate : t0;
       const ent = ensureDiaryEntry(dIso);
-      if (actObj.title && !ent.title) ent.title = String(actObj.title).trim();
-      const addHtml = '<p>' + esc(String(actObj.body || '').trim()).replace(/\n/g, '</p><p>') + '</p>';
-      ent.html = ent.html ? (ent.html + addHtml) : addHtml;
+      const rawTitle = String(actObj.title || '').replace(/^(nhật\s*k[ýí]|diary)(\s*ngày\s*[\d\/\-]+)?\s*[:\-–—]?\s*/i, '').trim();
+      const shortTitle = rawTitle.length > 42 ? (rawTitle.slice(0, 40).trim() + '…') : rawTitle;
+      if (shortTitle && !ent.title) ent.title = shortTitle;
+      const bodyStr = String(actObj.body || actObj.content || actObj.text || '').trim();
+      if (bodyStr) {
+        const addHtml = '<p>' + esc(bodyStr).replace(/\n/g, '</p><p>') + '</p>';
+        ent.html = ent.html ? (ent.html + addHtml) : addHtml;
+      }
       if (actObj.mood) ent.mood = String(actObj.mood).trim();
       ent.updatedAt = Date.now();
+      diaryDate = dIso;
       saveDiaryNow();
       toast('📖 Edward đã lưu vào Nhật ký ngày ' + L.fmtDate(dIso) + '!');
       return {};
@@ -2683,7 +2704,9 @@
       aiPromptText = '[LỆNH /gym — BẮT BUỘC xử lý vào tab Gym bằng action log_gym (nếu kể bài/tạ) hoặc plan_gym_day (nếu lên lịch tập)]: ' + rest;
     } else if (/^\/me\b/i.test(text)) {
       const rest = text.replace(/^\/me\b\s*/i, '').trim();
-      aiPromptText = '[LỆNH /me — BẮT BUỘC lưu chia sẻ/suy nghĩ cho bản thân vào Nhật ký Diary bằng action add_diary (hoặc add_note folder "Cá nhân" nếu là ghi chú cá nhân)]: ' + rest;
+      aiPromptText = '[LỆNH /me — BẮT BUỘC lưu vào Nhật ký Diary bằng action add_diary với "date":"' + L.todayISO() + '" và "title" SIÊU NGẮN GỌN chỉ 2-5 từ, TUYỆT ĐỐI KHÔNG dùng add_note]: ' + rest;
+    } else if (/(viết|ghi|lưu|thêm|chép)\s*(lại\s*)?(vào|ra)?\s*(nhật\s*k[ýí]|diary)|nhật\s*k[ýí]\s*hôm\s*nay/i.test(text)) {
+      aiPromptText = '[YÊU CẦU VIẾT NHẬT KÝ — BẮT BUỘC dùng action add_diary với "date":"' + L.todayISO() + '" và "title" SIÊU NGẮN GỌN chỉ 2-5 từ (không ghi ngày tháng vào title), TUYỆT ĐỐI KHÔNG lưu vào add_note]: ' + text;
     }
 
     S.chat.push({ id: L.uid('m'), role: 'user', ts: Date.now(), text: text });

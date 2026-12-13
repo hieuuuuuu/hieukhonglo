@@ -1,0 +1,55 @@
+name: Build Study Studio Android APK
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'android-app/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build Debug APK (signed & ready to install)
+        working-directory: android-app
+        run: gradle assembleDebug --no-daemon
+
+      - name: Copy APK to friendly filename
+        run: cp android-app/app/build/outputs/apk/debug/app-debug.apk StudyStudio-Honor.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StudyStudio-Honor-APK
+          path: StudyStudio-Honor.apk
+
+      - name: Publish Direct Download Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: Study Studio Android APK (Honor Win RT)
+          body: |
+            File cài đặt trực tiếp Study Studio Android (không cần Chrome, báo thức AlarmManager đúng từng giây cho Honor Win RT).
+            Tải file `StudyStudio-Honor.apk` bên dưới và bấm cài đặt trên điện thoại!
+          files: StudyStudio-Honor.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
