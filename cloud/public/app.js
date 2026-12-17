@@ -149,6 +149,16 @@
   let noteSaveT = null;
   let docFilter = 'all';
   let openDocName = null;
+  let docMobilePane = 'doc'; // 'doc' | 'ai'
+  let pdfJsDoc = null;
+  let pdfJsUrl = '';
+  let pdfJsPage = 1;
+  let pdfJsTotal = 0;
+  let pdfJsScale = 1.0;
+  let pdfJsLoading = false;
+  let pdfJsError = '';
+  let studyNudgeEnabled = true;
+  try { const sn = localStorage.getItem('swr_nudge_en_v1'); if (sn === '0') studyNudgeEnabled = false; } catch (e) {}
   let openDocText = '';
   let openDocLoading = false;
   let openDocRawMode = false;
@@ -385,6 +395,22 @@
   function currentGemThread() {
     if (gemTempMode) return null;
     return gemThreads.filter(function (t) { return t.id === gemActiveId; })[0] || null;
+  }
+
+  function notifyAndroidEdwardChat() {
+    try {
+      if (window.StudyStudioAndroid && typeof window.StudyStudioAndroid.onEdwardChat === 'function') {
+        window.StudyStudioAndroid.onEdwardChat();
+      }
+    } catch (e) {}
+  }
+
+  function syncAndroidStudyNudge() {
+    try {
+      if (window.StudyStudioAndroid && typeof window.StudyStudioAndroid.setStudyNudgeEnabled === 'function') {
+        window.StudyStudioAndroid.setStudyNudgeEnabled(!!studyNudgeEnabled);
+      }
+    } catch (e) {}
   }
 
   function syncAndroidAlarms() {
@@ -936,6 +962,7 @@
           try { localStorage.setItem('swr_alarms_v1', JSON.stringify(alarmData)); } catch (e) {}
           syncAndroidAlarms();
         }
+        syncAndroidStudyNudge();
         if (b.timetable && Array.isArray(b.timetable.entries)) timetable = b.timetable;
         if (b.gym && Array.isArray(b.gym.routines) && b.gym.routines.length) gymData = b.gym;
         if (b.docChats && typeof b.docChats === 'object') docAiMsgs = b.docChats;
@@ -2830,6 +2857,7 @@
     }
 
     S.chat.push({ id: L.uid('m'), role: 'user', ts: Date.now(), text: text });
+    notifyAndroidEdwardChat();
     if (tab !== 'chat') tab = 'chat';
 
     // Nếu đã kết nối AI thật (Gemini / Groq / OpenAI / Ollama)
@@ -2912,11 +2940,84 @@
   function fmtSize(b) { return b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; }
   function docExt(name) { return (String(name || '').split('.').pop() || '').toLowerCase(); }
 
+  function isMobileDevice() {
+    return window.innerWidth <= 960 || /Android|iPhone|iPad|iPod|Mobile|StudyStudioAndroid/i.test(navigator.userAgent || '');
+  }
+
+  function loadPdfJsLib() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    return new Promise(function (resolve, reject) {
+      const s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      s.onload = function () {
+        if (window.pdfjsLib) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+          resolve(window.pdfjsLib);
+        } else reject(new Error('PDF.js không khởi tạo được'));
+      };
+      s.onerror = function () { reject(new Error('Không tải được trình đọc PDF')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  async function renderPdfJsCurrentPage() {
+    const canvas = document.getElementById('pdfMobCanvas');
+    if (!canvas || !pdfJsDoc) return;
+    try {
+      const page = await pdfJsDoc.getPage(pdfJsPage);
+      const wrap = canvas.parentElement;
+      const availW = Math.max(280, (wrap ? wrap.clientWidth : window.innerWidth) - 16);
+      const baseVp = page.getViewport({ scale: 1.0 });
+      const fitScale = availW / baseVp.width;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.2);
+      const vp = page.getViewport({ scale: fitScale * pdfJsScale * dpr });
+      canvas.width = Math.floor(vp.width);
+      canvas.height = Math.floor(vp.height);
+      canvas.style.width = Math.floor(availW * pdfJsScale) + 'px';
+      canvas.style.height = Math.floor(baseVp.height * fitScale * pdfJsScale) + 'px';
+      const ctx = canvas.getContext('2d');
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    } catch (e) {}
+  }
+
+  async function ensurePdfJsLoaded(pdfUrl) {
+    if (pdfJsUrl === pdfUrl && pdfJsDoc) {
+      setTimeout(renderPdfJsCurrentPage, 30);
+      return;
+    }
+    pdfJsUrl = pdfUrl;
+    pdfJsDoc = null;
+    pdfJsPage = 1;
+    pdfJsTotal = 0;
+    pdfJsScale = 1.0;
+    pdfJsLoading = true;
+    pdfJsError = '';
+    render();
+    try {
+      const lib = await loadPdfJsLib();
+      const resp = await fetch(pdfUrl, { credentials: 'include' });
+      if (!resp.ok) throw new Error('Không tải được file (HTTP ' + resp.status + ')');
+      const buf = await resp.arrayBuffer();
+      const doc = await lib.getDocument({ data: buf }).promise;
+      pdfJsDoc = doc;
+      pdfJsTotal = doc.numPages || 1;
+      pdfJsLoading = false;
+      render();
+      setTimeout(renderPdfJsCurrentPage, 40);
+    } catch (e) {
+      pdfJsLoading = false;
+      pdfJsError = (e && e.message) ? e.message : 'Không đọc được file PDF này.';
+      render();
+    }
+  }
+
   async function openDocReader(name) {
     openDocName = name;
     openDocText = '';
     openDocRawMode = false;
     openDocFullscreen = false;
+    docMobilePane = 'doc';
+    pdfJsUrl = ''; pdfJsDoc = null; pdfJsPage = 1; pdfJsTotal = 0; pdfJsScale = 1.0; pdfJsError = '';
     const ext = docExt(name);
     const isPdfLike = ['pdf', 'docx', 'doc', 'pptx', 'ppt'].indexOf(ext) >= 0;
     const isImg = ['png', 'jpg', 'jpeg', 'gif', 'webp'].indexOf(ext) >= 0;
@@ -2932,6 +3033,10 @@
         }
       } catch (e) {}
       openDocLoading = false;
+    } else if (ext === 'pdf' && isMobileDevice()) {
+      render();
+      ensurePdfJsLoaded('/docs/' + encodeURIComponent(name));
+      return;
     }
     render();
     scrollDocAi();
@@ -2944,6 +3049,7 @@
     if (!text || !openDocName || docAiThinking) return;
     if (!docAiMsgs[openDocName]) docAiMsgs[openDocName] = [];
     docAiMsgs[openDocName].push({ role: 'user', text: text });
+    notifyAndroidEdwardChat();
     docAiThinking = true;
     render();
     scrollDocAi();
@@ -2979,9 +3085,26 @@
     const isPdfLike = ['pdf', 'docx', 'doc', 'pptx', 'ppt'].indexOf(ext) >= 0;
     const isImg = ['png', 'jpg', 'jpeg', 'gif', 'webp'].indexOf(ext) >= 0;
 
+    const mob = isMobileDevice();
     let stageHtml = '';
-    if (isPdfLike) {
-      // PDF & Office (.docx/.pptx tự convert giữ 100% định dạng gốc) mở bằng trình đọc PDF gốc của Edge/Chrome!
+    if (ext === 'pdf' && mob) {
+      if (pdfJsLoading) {
+        stageHtml = '<div class="reader-stage light-doc"><div class="empty">Đang tải file PDF cho điện thoại...</div></div>';
+      } else if (pdfJsError) {
+        stageHtml = '<div class="reader-stage light-doc"><div class="empty"><div style="margin-bottom:10px">' + esc(pdfJsError) + '</div><a href="' + url + '" download="' + esc(name) + '" class="btn primary sm" style="text-decoration:none">📥 Tải file về mở</a></div></div>';
+      } else {
+        setTimeout(renderPdfJsCurrentPage, 30);
+        stageHtml = '<div class="pdf-mob-bar">' +
+          '<button type="button" class="btn sm" data-act="pdfMobPrev" ' + (pdfJsPage <= 1 ? 'disabled' : '') + '>‹ Trước</button>' +
+          '<span class="small" style="font-weight:700;min-width:78px;text-align:center">Trang ' + pdfJsPage + ' / ' + (pdfJsTotal || '?') + '</span>' +
+          '<button type="button" class="btn sm" data-act="pdfMobNext" ' + (pdfJsTotal && pdfJsPage >= pdfJsTotal ? 'disabled' : '') + '>Sau ›</button>' +
+          '<button type="button" class="btn sm ghost" data-act="pdfMobZoomOut" title="Thu nhỏ">−</button>' +
+          '<span class="small muted">' + Math.round(pdfJsScale * 100) + '%</span>' +
+          '<button type="button" class="btn sm ghost" data-act="pdfMobZoomIn" title="Phóng to">+</button>' +
+        '</div>' +
+        '<div class="pdf-mob-wrap"><canvas id="pdfMobCanvas"></canvas></div>';
+      }
+    } else if (isPdfLike) {
       stageHtml = '<div class="reader-stage"><iframe src="' + pdfUrl + '#toolbar=1&navpanes=1" title="' + esc(name) + '"></iframe></div>';
     } else if (isImg) {
       stageHtml = '<div class="reader-stage"><img src="' + url + '" alt="' + esc(name) + '" /></div>';
@@ -2995,14 +3118,18 @@
     }
 
     const leftBar = '<div class="reader-bar">' +
-      '<button type="button" class="btn sm" data-act="closeDocReader">← Danh sách</button>' +
-      '<span class="doc-ext ' + esc(ext) + '">' + esc(ext || 'file') + '</span>' +
-      '<b style="flex:1;min-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(name) + '">' + esc(name) + '</b>' +
-      (!isPdfLike && !isImg ? '<button type="button" class="btn sm ghost" data-act="docZoomOut">A-</button><button type="button" class="btn sm ghost" data-act="docZoomIn">A+</button><button type="button" class="btn sm ghost" data-act="docToggleRaw">' + (openDocRawMode ? 'Đọc đẹp' : 'Mã gốc') + '</button>' : '') +
-      '<a href="' + url + '" download="' + esc(name) + '" class="btn sm ghost" style="text-decoration:none">Tải gốc</a>' +
-      '<a href="' + (isPdfLike ? pdfUrl : url) + '" target="_blank" class="btn sm ghost" style="text-decoration:none">' + ICON.ext + ' Tab mới</a>' +
-      '<button type="button" class="btn sm ghost" data-act="toggleDocFullscreen">' + (openDocFullscreen ? 'Thu nhỏ' : 'Toàn màn hình') + '</button>' +
-      '<button type="button" class="btn sm ' + (openDocHideAi ? 'primary' : '') + '" data-act="toggleDocAi">' + ICON.spark + ' ' + (openDocHideAi ? 'Mở hỏi AI' : 'Ẩn AI') + '</button>' +
+      '<button type="button" class="btn sm" data-act="closeDocReader">← Quay lại</button>' +
+      '<span class="doc-ext doc-desktop-only ' + esc(ext) + '">' + esc(ext || 'file') + '</span>' +
+      '<b style="flex:1;min-width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px" title="' + esc(name) + '">' + esc(name) + '</b>' +
+      (!isPdfLike && !isImg ? '<button type="button" class="btn sm ghost" data-act="docZoomOut">A-</button><button type="button" class="btn sm ghost" data-act="docZoomIn">A+</button><button type="button" class="btn sm ghost doc-desktop-only" data-act="docToggleRaw">' + (openDocRawMode ? 'Đọc đẹp' : 'Mã gốc') + '</button>' : '') +
+      '<a href="' + url + '" download="' + esc(name) + '" class="btn sm ghost" style="text-decoration:none">Tải</a>' +
+      '<a href="' + (isPdfLike ? pdfUrl : url) + '" target="_blank" class="btn sm ghost doc-desktop-only" style="text-decoration:none">' + ICON.ext + ' Tab mới</a>' +
+      '<button type="button" class="btn sm ghost doc-desktop-only" data-act="toggleDocFullscreen">' + (openDocFullscreen ? 'Thu nhỏ' : 'Toàn màn hình') + '</button>' +
+      '<button type="button" class="btn sm doc-desktop-only ' + (openDocHideAi ? 'primary' : '') + '" data-act="toggleDocAi">' + ICON.spark + ' ' + (openDocHideAi ? 'Mở hỏi AI' : 'Ẩn AI') + '</button>' +
+    '</div>' +
+    '<div class="reader-mobile-tabs">' +
+      '<button type="button" class="btn sm ' + (docMobilePane === 'doc' ? 'primary' : '') + '" data-act="setDocMobPane" data-p="doc">📄 Đọc tài liệu</button>' +
+      '<button type="button" class="btn sm ' + (docMobilePane === 'ai' ? 'primary' : '') + '" data-act="setDocMobPane" data-p="ai">✦ Hỏi Edward' + (msgs.length ? ' (' + msgs.length + ')' : '') + '</button>' +
     '</div>';
 
     const emptyAi = '<div class="empty" style="margin:auto;padding:20px 10px">' +
@@ -3030,7 +3157,7 @@
       '</div></div>' +
     '</aside>';
 
-    return '<div class="card reader-shell ' + (openDocHideAi ? 'ai-hidden ' : '') + (openDocFullscreen ? 'fullscreen' : '') + '">' +
+    return '<div class="card reader-shell ' + (openDocHideAi ? 'ai-hidden ' : '') + (openDocFullscreen ? 'fullscreen ' : '') + (docMobilePane === 'ai' ? 'mob-ai' : 'mob-doc') + '">' +
       '<div class="reader-left">' + leftBar + stageHtml + '</div>' +
       rightPanel +
     '</div>';
@@ -3798,6 +3925,14 @@
         '<div><div class="kicker">Báo thức thông minh · Nhạc SoundCloud ngẫu nhiên</div><h2 style="margin:2px 0 0;font-size:20px">⏰ Báo thức</h2></div>' +
         '<span class="spacer"></span>' +
         '<button type="button" class="btn primary sm" data-act="openAddAlarm">+ Thêm báo thức</button>' +
+      '</div>' +
+      '<div class="row" style="padding:12px 14px;border:1px solid rgba(220,38,38,0.28);border-radius:14px;background:#FFF5F5;gap:12px">' +
+        '<div style="font-size:22px">🔥</div>' +
+        '<div style="flex:1;min-width:0">' +
+          '<div style="font-weight:700;font-size:14px;color:var(--accent-hover)">Chế độ thúc học 2h: "HỌC NGAY ĐI"</div>' +
+          '<div class="small muted">Mỗi 2 tiếng không nhắn Edward sẽ báo "HỌC NGAY ĐI". Nếu chưa bấm <b>Hoàn thành</b>, cứ <b>5 phút</b> nhắc tiếp 1 lần!</div>' +
+        '</div>' +
+        '<button type="button" class="btn sm ' + (studyNudgeEnabled ? 'primary' : '') + '" data-act="toggleStudyNudge">' + (studyNudgeEnabled ? 'Đang bật' : 'Đã tắt') + '</button>' +
       '</div>' +
       '<div style="display:flex;flex-direction:column;gap:8px">' + alarmsHtml + '</div>' +
       '<div style="border-top:1px dashed var(--line);padding-top:12px">' +
@@ -4803,7 +4938,20 @@
       case 'setDocSubj': S.docs[ds.name].subject = el.value; save(); render(); break;
       case 'openDoc':
       case 'viewDoc': openDocReader(ds.name); break;
-      case 'closeDocReader': openDocName = null; openDocFullscreen = false; render(); break;
+      case 'closeDocReader': openDocName = null; openDocFullscreen = false; pdfJsDoc = null; pdfJsUrl = ''; render(); break;
+      case 'setDocMobPane': docMobilePane = ds.p === 'ai' ? 'ai' : 'doc'; render(); if (docMobilePane === 'ai') scrollDocAi(); else setTimeout(renderPdfJsCurrentPage, 40); break;
+      case 'pdfMobPrev': if (pdfJsPage > 1) { pdfJsPage--; render(); } break;
+      case 'pdfMobNext': if (pdfJsTotal && pdfJsPage < pdfJsTotal) { pdfJsPage++; render(); } break;
+      case 'pdfMobZoomIn': pdfJsScale = Math.min(2.6, Math.round((pdfJsScale + 0.25) * 100) / 100); render(); break;
+      case 'pdfMobZoomOut': pdfJsScale = Math.max(0.75, Math.round((pdfJsScale - 0.25) * 100) / 100); render(); break;
+      case 'toggleStudyNudge': {
+        studyNudgeEnabled = !studyNudgeEnabled;
+        try { localStorage.setItem('swr_nudge_en_v1', studyNudgeEnabled ? '1' : '0'); } catch (e) {}
+        syncAndroidStudyNudge();
+        render();
+        toast(studyNudgeEnabled ? '🔥 Đã bật chế độ thúc học 2h ("HỌC NGAY ĐI")!' : 'Đã tắt chế độ thúc học 2h.');
+        break;
+      }
       case 'toggleDocFullscreen': openDocFullscreen = !openDocFullscreen; render(); break;
       case 'toggleDocAi': openDocHideAi = !openDocHideAi; render(); break;
       case 'docToggleRaw': openDocRawMode = !openDocRawMode; render(); break;
@@ -6254,6 +6402,7 @@
     if (ms && !ms.classList.contains('hidden')) { ms.classList.add('hidden'); return true; }
     if (pomoFsOpen) { pomoFsOpen = false; render(); return true; }
     if (examActive) { examActive = null; render(); return true; }
+    if (openDocName) { openDocName = null; openDocFullscreen = false; pdfJsDoc = null; pdfJsUrl = ''; render(); return true; }
     if (tab !== 'home') {
       tab = 'home';
       render();

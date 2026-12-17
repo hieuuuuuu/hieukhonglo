@@ -11,6 +11,10 @@ import java.net.URL
 class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
+        if (action == "ACTION_NUDGE_DONE") {
+            StudyNudgeManager.resetTwoHours(context)
+            return
+        }
         val noteId = intent.getStringExtra("note_id") ?: return
         val title = intent.getStringExtra("title") ?: "Nhiệm vụ Study Studio"
         val notifId = intent.getIntExtra("notif_id", noteId.hashCode())

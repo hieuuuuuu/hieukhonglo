@@ -46,6 +46,11 @@
             android:exported="false" />
 
         <receiver
+            android:name=".StudyNudgeReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <receiver
             android:name=".ReminderReceiver"
             android:enabled="true"
             android:exported="false" />

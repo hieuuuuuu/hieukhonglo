@@ -64,6 +64,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun onEdwardChat() {
+            StudyNudgeManager.resetTwoHours(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun setStudyNudgeEnabled(enabled: Boolean) {
+            StudyNudgeManager.setEnabled(applicationContext, enabled)
+        }
+
+        @JavascriptInterface
         fun printPage(jobName: String) {
             runOnUiThread {
                 val pm = getSystemService(Context.PRINT_SERVICE) as PrintManager
@@ -83,6 +93,7 @@ class MainActivity : AppCompatActivity() {
         ReminderScheduler.ensureChannel(this)
         AlarmScheduler.ensureAlarmChannel(this)
         ReminderSyncWorker.enqueuePeriodic(this)
+        StudyNudgeManager.ensureScheduled(this)
         requestNotificationPermissionIfNeeded()
 
         webView = WebView(this)

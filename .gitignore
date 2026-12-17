@@ -13,3 +13,7 @@ __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
+
+android-app/.gradle/
+android-app/build/
+android-app/app/build/

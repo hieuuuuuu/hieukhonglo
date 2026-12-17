@@ -11,6 +11,7 @@ class BootReceiver : BroadcastReceiver() {
         ) {
             ReminderScheduler.rescheduleSaved(context)
             AlarmScheduler.rescheduleSaved(context)
+            StudyNudgeManager.restoreOnBoot(context)
             ReminderSyncWorker.enqueuePeriodic(context)
         }
     }
