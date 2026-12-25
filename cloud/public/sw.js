@@ -1,5 +1,5 @@
-/* Study Studio Service Worker v9 — Fix 100% treo Splash Screen trên Honor Android (mở tức thì <0.1s!) */
-const CACHE = 'study-studio-shell-v24';
+/* Study Studio Service Worker v25 — Tự động cập nhật tức thì (Network-First OTA) cho HTML/JS/CSS, KHÔNG cần tải lại APK! */
+const CACHE = 'study-studio-shell-v25';
 const SHELL = ['/', '/style.css', '/logic.js', '/app.js', '/bg.jpg', '/manifest.json', '/icon-192.png', '/favicon.png', '/favicon-32x32.png'];
 
 self.addEventListener('install', function (event) {
@@ -27,19 +27,49 @@ self.addEventListener('fetch', function (event) {
   // API & docs luôn gọi mạng trực tiếp (không cache)
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/docs/')) return;
 
-  // Mọi file giao diện (kể cả /?source=pwa hoặc /?tab=chat):
-  // TRẢ VỀ NGAY TỪ BỘ NHỚ MÁY (<5ms -> hết treo màn hình chờ vĩnh viễn!) + âm thầm tải bản mới ở nền!
+  const isCodeOrDoc = req.mode === 'navigate' || /\.(html|js|css|json)$/i.test(url.pathname) || url.pathname === '/';
+  const lookupKey = req.mode === 'navigate' ? '/' : req;
+
+  if (isCodeOrDoc) {
+    // NETWORK-FIRST (timeout 2.5s): luôn nhận bản cập nhật mới nhất NGAY LẦN MỞ ĐẦU TIÊN, offline thì mới lấy cache!
+    event.respondWith(
+      caches.open(CACHE).then(function (cache) {
+        return new Promise(function (resolve) {
+          let done = false;
+          const timer = setTimeout(function () {
+            if (done) return;
+            cache.match(lookupKey, { ignoreSearch: true }).then(function (c) {
+              if (!done && c) { done = true; resolve(c); }
+            });
+          }, 2500);
+
+          fetch(req, { cache: 'no-cache' }).then(function (res) {
+            if (res && res.status === 200) {
+              cache.put(lookupKey, res.clone()).catch(function () {});
+            }
+            clearTimeout(timer);
+            if (!done) { done = true; resolve(res); }
+          }).catch(function () {
+            clearTimeout(timer);
+            cache.match(lookupKey, { ignoreSearch: true }).then(function (c) {
+              if (!done) { done = true; resolve(c || new Response('Offline', { status: 503 })); }
+            });
+          });
+        });
+      })
+    );
+    return;
+  }
+
+  // Ảnh / icon tĩnh: Cache-First cho mượt
   event.respondWith(
     caches.open(CACHE).then(function (cache) {
-      const lookupKey = req.mode === 'navigate' ? '/' : req;
       return cache.match(lookupKey, { ignoreSearch: true }).then(function (cached) {
-        const netFetch = fetch(req).then(function (res) {
-          if (res && res.status === 200) {
-            cache.put(lookupKey, res.clone()).catch(function () {});
-          }
+        if (cached) return cached;
+        return fetch(req).then(function (res) {
+          if (res && res.status === 200) cache.put(lookupKey, res.clone()).catch(function () {});
           return res;
-        }).catch(function () { return cached; });
-        return cached || netFetch;
+        });
       });
     })
   );

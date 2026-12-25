@@ -899,7 +899,20 @@
       else if (qTab && ['home', 'chat', 'docs', 'exams', 'focus', 'music', 'notes', 'gym'].indexOf(qTab) >= 0) tab = qTab;
     } catch (e) {}
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(function () {});
+      navigator.serviceWorker.register('/sw.js').then(function (reg) {
+        // Tự động kiểm tra bản mới mỗi khi mở lại app (OTA không cần tải lại APK)
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible') {
+            reg.update().catch(function () {});
+          }
+        });
+      }).catch(function () {});
+      let swReloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (swReloading) return;
+        swReloading = true;
+        window.location.reload();
+      });
     }
 
     // 2. INSTANT FIRST PAINT (0ms!): hiển thị ngay từ bộ nhớ máy để KHÔNG bao giờ đứng màn hình trắng trên 4G!
@@ -2171,8 +2184,27 @@
     }).sort(function (a, b) { return String(a.start || '').localeCompare(String(b.start || '')); });
   }
 
+  function allExams() {
+    const custom = Array.isArray(S.customExams) ? S.customExams : [];
+    const hidden = Array.isArray(S.hiddenExams) ? S.hiddenExams : [];
+    const base = L.EXAMS.filter(function (ex) {
+      return hidden.indexOf(ex.date + '|' + ex.label) < 0;
+    });
+    return base.concat(custom).slice().sort(function (a, b) {
+      return String(a.date || '').localeCompare(String(b.date || '')) || String(a.time || '').localeCompare(String(b.time || ''));
+    });
+  }
+
+  function nextUpcomingExam(iso) {
+    const list = allExams();
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].date >= iso) return list[i];
+    }
+    return null;
+  }
+
   function examsForDate(iso) {
-    return L.EXAMS.filter(function (ex) { return ex.date === iso; });
+    return allExams().filter(function (ex) { return ex.date === iso; });
   }
 
   function renderEhustCalendar() {
@@ -2219,9 +2251,9 @@
         '</button>');
       }
     }
-    const examChips = L.EXAMS.map(function (ex) {
+    const examChips = allExams().map(function (ex) {
       const dd = ex.date.slice(8, 10) + '/' + ex.date.slice(5, 7);
-      const shortName = ex.label.replace('Cuối kì ', '').replace('Giữa kì ', 'GK ');
+      const shortName = String(ex.label || '').replace('Cuối kì ', '').replace('Giữa kì ', 'GK ');
       return '<button type="button" class="exam-chip' + (viewDate === ex.date ? ' on' : '') + '" data-act="pickCalDay" data-date="' + ex.date + '" title="Xem ngày thi ' + esc(ex.label) + '"><b>' + dd + '</b> ' + esc(shortName) + '</button>';
     }).join('');
     return '<div class="card">' +
@@ -2245,10 +2277,28 @@
         cells.join('') +
       '</div>' +
       (calExpanded ? '<div class="exam-strip">' +
-        '<span class="kicker" style="width:100%;margin-bottom:2px">Lịch thi cuối kì &amp; giữa kì (bấm để nhảy nhanh)</span>' +
+        '<div class="row" style="width:100%;margin-bottom:2px"><span class="kicker">Lịch thi cuối kì &amp; giữa kì (bấm để nhảy nhanh)</span><span class="spacer"></span><button type="button" class="btn sm ghost" data-act="openAddExam" style="padding:2px 8px;font-size:11.5px">+ Thêm lịch thi</button></div>' +
         examChips +
       '</div>' : '') +
     '</div>';
+  }
+
+  function openAddExamModal() {
+    openModal(
+      '<div class="row" style="margin-bottom:12px"><div><div class="kicker">Lịch thi · Đồng bộ Cloud</div><h2 style="margin:0;font-size:18px">🎓 Thêm lịch thi mới</h2></div><span class="spacer"></span><button type="button" class="btn sm" data-act="closeModal">Đóng</button></div>' +
+      '<div class="form-grid">' +
+        '<input type="text" id="exLabelIn" placeholder="Tên môn thi (VD: Cuối kì Giải tích 3, Bảo vệ đồ án...)" />' +
+        '<div class="grid g2">' +
+          '<input type="date" id="exDateIn" value="' + esc(viewDate || today()) + '" />' +
+          '<select id="exKindIn"><option value="Cuối kì">Cuối kì</option><option value="Giữa kì">Giữa kì</option><option value="Kiểm tra">Kiểm tra</option><option value="Bảo vệ">Bảo vệ</option></select>' +
+        '</div>' +
+        '<div class="grid g2">' +
+          '<input type="text" id="exTimeIn" placeholder="Giờ thi (VD: 09:30, tùy chọn)" />' +
+          '<input type="text" id="exRoomIn" placeholder="Phòng thi (VD: D9-301, tùy chọn)" />' +
+        '</div>' +
+      '</div>' +
+      '<div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><button type="button" class="btn sm" data-act="closeModal">Hủy</button><button type="button" class="btn primary" data-act="saveNewExam">🎓 Lưu lịch thi</button></div>'
+    );
   }
 
   function openAddClassModal() {
@@ -2276,7 +2326,7 @@
 
   function viewHome() {
     const t0 = today();
-    const ne = L.nextExam(t0);
+    const ne = nextUpcomingExam(t0);
     const plan = S.plans[viewDate];
     const tasks = plan ? plan.tasks : [];
     const mins = L.minutesBySubject(S, t0, t0);
@@ -2299,15 +2349,20 @@
     // Bố cục 2 cột: Trái = Lịch tháng eHUST + Thông tin lớp học | Phải = Các task cần làm ngày đang chọn
     const leftCol = '<div>' + renderEhustCalendar() +
       '<div class="card ehust-card">' +
-        '<div class="row" style="margin-bottom:6px">' +
+        '<div class="row wrap" style="margin-bottom:6px;gap:6px">' +
           '<div><div class="kicker">Lịch trên trường (eHUST)</div><h3 style="margin:2px 0 0">' + L.fmtDate(viewDate) + '</h3></div>' +
           '<span class="spacer"></span>' +
+          '<button type="button" class="btn sm primary" data-act="openAddExam">+ Lịch thi</button>' +
           '<button type="button" class="btn sm" data-act="openAddClass">+ Thêm lớp</button>' +
         '</div>' +
         (dayExams.length ? dayExams.map(function (ex) {
+          const metaParts = ['Ngày ' + L.fmtDate(ex.date)];
+          if (ex.time) metaParts.push('Giờ: ' + ex.time);
+          if (ex.room) metaParts.push('Phòng: ' + ex.room);
           return '<div class="ehust-item" style="background:var(--accent-soft);border-color:var(--accent)">' +
-            '<div class="ehust-time" style="color:var(--accent)">' + esc((ex.kind || 'THI').toUpperCase()) + '</div>' +
-            '<div style="flex:1;min-width:0"><div class="ehust-title">🎓 Thi: ' + esc(ex.label) + (ex.code ? ' (' + esc(ex.code) + ')' : '') + '</div><div class="ehust-meta">Ngày ' + L.fmtDate(ex.date) + '</div></div>' +
+            '<div class="ehust-time" style="color:var(--accent)">' + esc(ex.time || (ex.kind || 'THI').toUpperCase()) + '</div>' +
+            '<div style="flex:1;min-width:0"><div class="ehust-title">🎓 Thi: ' + esc(ex.label) + (ex.code ? ' (' + esc(ex.code) + ')' : '') + '</div><div class="ehust-meta">' + esc(metaParts.join(' · ')) + '</div></div>' +
+            (ex.id ? '<button type="button" class="btn sm ghost danger" data-act="delCustomExam" data-id="' + esc(ex.id) + '" title="Xóa lịch thi này">✕</button>' : '') +
           '</div>';
         }).join('') : '') +
         (dayClasses.length ? dayClasses.map(function (c) {
@@ -2413,7 +2468,7 @@
     const tomorrow = L.addDays(t0, 1);
     const lines = [
       'Hôm nay: ' + L.fmtDate(t0) + ' (' + t0 + '), ngày mai: ' + L.fmtDate(tomorrow) + ' (' + tomorrow + '). Giờ hiện tại: ' + L.hm(new Date().getHours() * 60 + new Date().getMinutes()),
-      'Lịch thi: ' + L.EXAMS.map(function (e) { return e.label + ' (' + e.date + ', còn ' + L.diffDays(t0, e.date) + ' ngày)'; }).join(' | '),
+      'Lịch thi: ' + allExams().map(function (e) { return e.label + ' (' + e.date + (e.time ? ' ' + e.time : '') + (e.room ? ' ' + e.room : '') + ', còn ' + L.diffDays(t0, e.date) + ' ngày)'; }).join(' | '),
       'Tiến độ các môn: ' + L.SUBJECTS.map(function (s) { return s.short + ' ' + Math.round(L.subjectPct(S, s.id) * 100) + '%'; }).join(' | ')
     ];
     const pToday = S.plans[t0];
@@ -2549,6 +2604,36 @@
         alarmData.alarms.unshift(al);
         saveAlarmsNow();
         toast('⏰ Edward đã đặt báo thức ' + hhmm + ' — ' + al.label + '!');
+      }
+      return {};
+    } else if (actObj.type === 'add_exam' && actObj.date && actObj.label) {
+      const exDate = String(actObj.date || '').trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(exDate)) {
+        if (!Array.isArray(S.customExams)) S.customExams = [];
+        const exLabel = String(actObj.label || 'Lịch thi mới').trim();
+        const dup = S.customExams.some(function (x) { return x.date === exDate && L.fold(x.label) === L.fold(exLabel); });
+        if (!dup) {
+          S.customExams.push({
+            id: L.uid('ex'),
+            label: exLabel,
+            kind: String(actObj.kind || 'Cuối kì').trim(),
+            date: exDate,
+            time: String(actObj.time || '').trim(),
+            room: String(actObj.room || '').trim(),
+            code: String(actObj.code || '').trim(),
+            subject: actObj.subject || ''
+          });
+          save();
+        }
+        toast('🎓 Edward đã thêm lịch thi "' + exLabel + '" (' + L.fmtDate(exDate) + ') vào trang chủ!');
+      }
+      return {};
+    } else if (actObj.type === 'remove_exam' && actObj.label) {
+      const target = L.fold(String(actObj.label || '').trim());
+      if (Array.isArray(S.customExams)) {
+        const before = S.customExams.length;
+        S.customExams = S.customExams.filter(function (x) { return L.fold(x.label).indexOf(target) < 0; });
+        if (S.customExams.length !== before) { save(); toast('🗑️ Edward đã xóa lịch thi khỏi trang chủ!'); }
       }
       return {};
     } else if (actObj.type === 'plan_gym_day') {
@@ -2854,6 +2939,8 @@
       aiPromptText = '[LỆNH /me — BẮT BUỘC lưu vào Nhật ký Diary bằng action add_diary với "date":"' + L.todayISO() + '" và "title" SIÊU NGẮN GỌN chỉ 2-5 từ, TUYỆT ĐỐI KHÔNG dùng add_note]: ' + rest;
     } else if (/(viết|ghi|lưu|thêm|chép)\s*(lại\s*)?(vào|ra)?\s*(nhật\s*k[ýí]|diary)|nhật\s*k[ýí]\s*hôm\s*nay/i.test(text)) {
       aiPromptText = '[YÊU CẦU VIẾT NHẬT KÝ — BẮT BUỘC dùng action add_diary với "date":"' + L.todayISO() + '" và "title" SIÊU NGẮN GỌN chỉ 2-5 từ (không ghi ngày tháng vào title), TUYỆT ĐỐI KHÔNG lưu vào add_note]: ' + text;
+    } else if (/(thêm|có\s+thêm|bổ\s*sung|cập\s*nhật|đặt)\s*(một\s*)?(lịch\s*thi|ngày\s*thi|k[ỳì]\s*thi|lịch\s*kiểm\s*tra)|lịch\s*thi\s*(mới|môn)/i.test(text)) {
+      aiPromptText = '[YÊU CẦU THÊM LỊCH THI — BẮT BUỘC dùng action add_exam với "date":"YYYY-MM-DD", "label":"Tên môn thi", "kind":"Cuối kì/Giữa kì/Kiểm tra", "time":"HH:MM" (nếu có), "room":"..." (nếu có) để hiện lên lịch trang chủ giống các lịch thi khác]: ' + text;
     }
 
     S.chat.push({ id: L.uid('m'), role: 'user', ts: Date.now(), text: text });
@@ -4875,6 +4962,39 @@
         if (calExpanded) { calMonth++; if (calMonth > 11) { calMonth = 0; calYear++; } }
         else { viewDate = L.addDays(viewDate || today(), 7); calYear = L.fromISO(viewDate).getFullYear(); calMonth = L.fromISO(viewDate).getMonth(); }
         render(); break;
+      }
+      case 'openAddExam': openAddExamModal(); break;
+      case 'saveNewExam': {
+        const lbl = (($('#exLabelIn') || {}).value || '').trim();
+        const dt = (($('#exDateIn') || {}).value || '').trim();
+        if (!lbl || !dt) { toast('Nhập tên môn thi và chọn ngày thi trước nhé!'); break; }
+        if (!Array.isArray(S.customExams)) S.customExams = [];
+        S.customExams.push({
+          id: L.uid('ex'),
+          label: lbl,
+          kind: (($('#exKindIn') || {}).value || 'Cuối kì').trim(),
+          date: dt,
+          time: (($('#exTimeIn') || {}).value || '').trim(),
+          room: (($('#exRoomIn') || {}).value || '').trim(),
+          code: '',
+          subject: ''
+        });
+        viewDate = dt;
+        calYear = L.fromISO(dt).getFullYear();
+        calMonth = L.fromISO(dt).getMonth();
+        save();
+        closeModal();
+        render();
+        toast('🎓 Đã thêm lịch thi "' + lbl + '" vào ngày ' + L.fmtDate(dt) + '!');
+        break;
+      }
+      case 'delCustomExam': {
+        if (!Array.isArray(S.customExams)) break;
+        S.customExams = S.customExams.filter(function (x) { return x.id !== ds.id; });
+        save();
+        render();
+        toast('Đã xóa lịch thi');
+        break;
       }
       case 'openAddClass': openAddClassModal(); break;
       case 'saveNewClass': {
