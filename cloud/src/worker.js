@@ -781,7 +781,16 @@ export default {
         const sid = String(url.searchParams.get('sid') || '').replace(/[^a-z0-9_-]/gi, '');
         if (!sid) return jsonRes({ ok: false, error: 'Thiếu mã môn' }, 400);
         const data = (await kvGet(env, 'exams_' + sid, { docs: [], questions: [] })).data || { docs: [], questions: [] };
-        return jsonRes({ ok: true, sid, docs: data.docs || [], questions: data.questions || [] });
+        let questions = Array.isArray(data.questions) ? data.questions : [];
+        if (data.chunkCount && data.chunkCount > 0) {
+          const parts = [];
+          for (let ci = 0; ci < data.chunkCount; ci++) {
+            const c = (await kvGet(env, `exams_${sid}_p${ci}`, [])).data;
+            if (Array.isArray(c)) parts.push(...c);
+          }
+          questions = parts;
+        }
+        return jsonRes({ ok: true, sid, docs: data.docs || [], questions });
       }
       if (path === '/api/push-public-key') {
         const vapid = await getOrCreateVapidKeys(env);
@@ -817,10 +826,26 @@ export default {
         if (!sid) return jsonRes({ ok: false, error: 'Thiếu mã môn (sid)' }, 400);
         const docs = Array.isArray(body.docs) ? body.docs : [];
         const questions = Array.isArray(body.questions) ? body.questions : [];
-        await kvSet(env, 'exams_' + sid, { docs, questions, updatedAt: Date.now() });
+        const rawPayload = JSON.stringify({ docs, questions, updatedAt: Date.now() });
+        if (rawPayload.length > 750000 && questions.length > 0) {
+          // Tự động chia nhỏ theo lô 250 câu để không bao giờ vượt quá giới hạn 1MB/row của D1
+          const batchSize = 250;
+          let chunkCount = 0;
+          for (let off = 0; off < questions.length; off += batchSize) {
+            await kvSet(env, `exams_${sid}_p${chunkCount}`, questions.slice(off, off + batchSize));
+            chunkCount++;
+          }
+          await kvSet(env, 'exams_' + sid, { docs, chunkCount, updatedAt: Date.now() });
+        } else {
+          await kvSet(env, 'exams_' + sid, { docs, questions, updatedAt: Date.now() });
+        }
         const meta = (await kvGet(env, 'exams_meta', { courses: {} })).data || { courses: {} };
         if (!meta.courses) meta.courses = {};
+        const prev = meta.courses[sid] || {};
         meta.courses[sid] = {
+          name: String(body.name || prev.name || '').trim(),
+          short: String(body.short || prev.short || '').trim(),
+          code: String(body.code || prev.code || '').trim(),
           docCount: docs.length,
           questionCount: questions.length,
           docs: docs.map((d) => ({ id: d.id, title: d.title, semester: d.semester || '', exam_type: d.exam_type || '', question_count: d.question_count || 0 })),
