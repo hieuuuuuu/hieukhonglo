@@ -2349,11 +2349,13 @@
     // Bố cục 2 cột: Trái = Lịch tháng eHUST + Thông tin lớp học | Phải = Các task cần làm ngày đang chọn
     const leftCol = '<div>' + renderEhustCalendar() +
       '<div class="card ehust-card">' +
-        '<div class="row wrap" style="margin-bottom:6px;gap:6px">' +
-          '<div><div class="kicker">Lịch trên trường (eHUST)</div><h3 style="margin:2px 0 0">' + L.fmtDate(viewDate) + '</h3></div>' +
-          '<span class="spacer"></span>' +
-          '<button type="button" class="btn sm primary" data-act="openAddExam">+ Lịch thi</button>' +
-          '<button type="button" class="btn sm" data-act="openAddClass">+ Thêm lớp</button>' +
+        '<div style="margin-bottom:8px">' +
+          '<div class="kicker">Lịch trên trường (eHUST)</div>' +
+          '<h3 style="margin:2px 0 8px">' + L.fmtDate(viewDate) + '</h3>' +
+          '<div class="row wrap" style="gap:6px">' +
+            '<button type="button" class="btn sm primary" data-act="openAddExam">+ Lịch thi</button>' +
+            '<button type="button" class="btn sm" data-act="openAddClass">+ Thêm lớp</button>' +
+          '</div>' +
         '</div>' +
         (dayExams.length ? dayExams.map(function (ex) {
           const metaParts = ['Ngày ' + L.fmtDate(ex.date)];
@@ -2606,11 +2608,12 @@
         toast('⏰ Edward đã đặt báo thức ' + hhmm + ' — ' + al.label + '!');
       }
       return {};
-    } else if (actObj.type === 'add_exam' && actObj.date && actObj.label) {
-      const exDate = String(actObj.date || '').trim();
-      if (/^\d{4}-\d{2}-\d{2}$/.test(exDate)) {
+    } else if (actObj.type === 'add_exam') {
+      const rawDt = String(actObj.date || '').trim();
+      const exDate = normalizeExamDate(rawDt, t0);
+      const exLabel = String(actObj.label || actObj.title || actObj.name || actObj.subject || '').trim();
+      if (exDate && exLabel) {
         if (!Array.isArray(S.customExams)) S.customExams = [];
-        const exLabel = String(actObj.label || 'Lịch thi mới').trim();
         const dup = S.customExams.some(function (x) { return x.date === exDate && L.fold(x.label) === L.fold(exLabel); });
         if (!dup) {
           S.customExams.push({
@@ -2626,6 +2629,7 @@
           save();
         }
         toast('🎓 Edward đã thêm lịch thi "' + exLabel + '" (' + L.fmtDate(exDate) + ') vào trang chủ!');
+        return { addedExam: true };
       }
       return {};
     } else if (actObj.type === 'remove_exam' && actObj.label) {
@@ -2686,20 +2690,71 @@
     );
   }
 
+  function normalizeExamDate(raw, t0) {
+    const s = String(raw || '').trim();
+    const pad = function (n) { return String(n).padStart(2, '0'); };
+    const t0Y = parseInt(t0.slice(0, 4), 10) || new Date().getFullYear();
+    const t0M = parseInt(t0.slice(5, 7), 10) || (new Date().getMonth() + 1);
+    const t0D = parseInt(t0.slice(8, 10), 10) || new Date().getDate();
+    let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (m) {
+      let y = parseInt(m[1], 10), mo = parseInt(m[2], 10), dy = parseInt(m[3], 10);
+      if (y === t0Y && (mo < t0M || (mo === t0M && dy < t0D)) && t0M >= 10 && mo <= 3) y = t0Y + 1;
+      return y + '-' + pad(mo) + '-' + pad(dy);
+    }
+    m = s.match(/^(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?$/);
+    if (m) {
+      const dy = parseInt(m[1], 10), mo = parseInt(m[2], 10);
+      let y = m[3] ? parseInt(m[3], 10) : t0Y;
+      if (y < 100) y += 2000;
+      if (!m[3] && (mo < t0M || (mo === t0M && dy < t0D))) y = t0Y + 1;
+      if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) return y + '-' + pad(mo) + '-' + pad(dy);
+    }
+    return '';
+  }
+
+  function tryFallbackAddExamFromUserText(userText) {
+    const txt = String(userText || '').trim();
+    if (!/(lịch\s*thi|ngày\s*thi|thi\s+môn|tôi\s+thi|mình\s+thi|có\s+thi)/i.test(txt)) return false;
+    const dm = txt.match(/\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?\b/);
+    if (!dm) return false;
+    const exDate = normalizeExamDate(dm[0], today());
+    if (!exDate) return false;
+    const tm = txt.match(/\b(\d{1,2})[:h](\d{2})?\b/i);
+    const timeStr = tm ? (String(tm[1]).padStart(2, '0') + ':' + String(tm[2] || '00').padStart(2, '0')) : '';
+    const rm = txt.match(/phòng\s+([A-Za-z0-9\-]+)/i);
+    const roomStr = rm ? rm[1] : '';
+    let label = txt
+      .replace(/\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?\b/g, ' ')
+      .replace(/phòng\s+[A-Za-z0-9\-]+/ig, ' ')
+      .replace(/\blúc\s+\d{1,2}[:h]\d{0,2}\b/ig, ' ')
+      .replace(/^(thêm|bổ\s*sung|cập\s*nhật|tôi\s+có(\s+thêm)?|mình\s+có(\s+thêm)?|ngày|hôm)\s+/ig, ' ')
+      .replace(/\b(lịch\s*thi|ngày\s*thi|tôi\s+thi|mình\s+thi|môn|nhé|nha|giúp\s+tôi|cho\s+tôi)\b/ig, ' ')
+      .replace(/\s+/g, ' ').trim();
+    if (!label) label = 'Lịch thi mới';
+    executeAiAction({ type: 'add_exam', date: exDate, label: label, kind: 'Cuối kì', time: timeStr, room: roomStr });
+    return true;
+  }
+
   function extractAndRunAiActions(rawReply) {
     let planDate;
-    const cleanText = String(rawReply || '').replace(/```action\s*([\s\S]*?)```/gi, function (_, jsonBody) {
+    let addedExam = false;
+    const cleanText = String(rawReply || '').replace(/```(?:action|json)\s*([\s\S]*?)```/gi, function (full, jsonBody) {
       try {
         const parsed = JSON.parse(jsonBody.trim());
         const arr = Array.isArray(parsed) ? parsed : [parsed];
+        if (!arr.some(function (x) { return x && typeof x.type === 'string'; })) return full;
         arr.forEach(function (item) {
           const res = executeAiAction(item);
           if (res.plan) planDate = res.plan;
+          if (res.addedExam) addedExam = true;
         });
-      } catch (e) {}
-      return '';
+        return '';
+      } catch (e) {
+        return full;
+      }
     }).trim();
-    return { text: cleanText || rawReply, plan: planDate };
+    return { text: cleanText || rawReply, plan: planDate, addedExam: addedExam };
   }
 
   function openAiConfigModal() {
@@ -2962,6 +3017,7 @@
         aiThinking = false;
         if (data.ok && data.reply) {
           const parsed = extractAndRunAiActions(data.reply);
+          if (!parsed.addedExam) tryFallbackAddExamFromUserText(text);
           S.chat.push({ id: L.uid('m'), role: 'ai', ts: Date.now(), text: parsed.text, plan: parsed.plan });
           save();
           render();
