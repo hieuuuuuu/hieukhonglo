@@ -1,5 +1,5 @@
 /* Study Studio Service Worker v25 — Tự động cập nhật tức thì (Network-First OTA) cho HTML/JS/CSS, KHÔNG cần tải lại APK! */
-const CACHE = 'study-studio-shell-v28';
+const CACHE = 'study-studio-shell-v29';
 const SHELL = ['/', '/style.css', '/logic.js', '/app.js', '/bg.jpg', '/manifest.json', '/icon-192.png', '/favicon.png', '/favicon-32x32.png'];
 
 self.addEventListener('install', function (event) {

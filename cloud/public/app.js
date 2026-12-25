@@ -1256,20 +1256,27 @@
     }
     try {
       scWidget = window.SC.Widget(scFrame);
+      const applyLiveSound = function (snd) {
+        if (!snd || !snd.title) return;
+        const artist = (snd.user && snd.user.username) ? snd.user.username : 'SoundCloud';
+        const fullTitle = snd.title + (artist ? ' — ' + artist : '');
+        const prevUrl = scNowSoundObj ? scNowSoundObj.url : '';
+        const newUrl = snd.permalink_url || (S && S.soundcloud && S.soundcloud.activeUrl) || '';
+        const changed = (fullTitle !== scNowTrack) || (newUrl !== prevUrl);
+        scNowTrack = fullTitle;
+        scNowSoundObj = {
+          title: snd.title,
+          artist: artist,
+          url: newUrl,
+          thumb: (snd.artwork_url || (snd.user && snd.user.avatar_url) || '').replace('-large', '-t200x200')
+        };
+        updateScTransportUI();
+        if (changed && tab === 'music') render();
+      };
+      let lastProgSync = 0;
       const refreshSound = function () {
         try {
-          scWidget.getCurrentSound(function (snd) {
-            if (snd && snd.title) {
-              scNowTrack = snd.title + (snd.user && snd.user.username ? ' — ' + snd.user.username : '');
-              scNowSoundObj = {
-                title: snd.title,
-                artist: (snd.user && snd.user.username) ? snd.user.username : 'SoundCloud',
-                url: snd.permalink_url || (S && S.soundcloud && S.soundcloud.activeUrl) || '',
-                thumb: (snd.artwork_url || (snd.user && snd.user.avatar_url) || '').replace('-large', '-t200x200')
-              };
-              updateScTransportUI();
-            }
-          });
+          scWidget.getCurrentSound(applyLiveSound);
           scWidget.getCurrentSoundIndex(function (idx) {
             if (typeof idx === 'number' && idx !== scWidgetSoundIdx) {
               scWidgetSoundIdx = idx;
@@ -1306,6 +1313,13 @@
         refreshSound();
         if (!scWidgetSounds.length) refreshPlaylistSounds();
         updateScTransportUI();
+      });
+      scWidget.bind(window.SC.Widget.Events.PLAY_PROGRESS, function () {
+        const now = Date.now();
+        if (now - lastProgSync > 2500) {
+          lastProgSync = now;
+          refreshSound();
+        }
       });
       scWidget.bind(window.SC.Widget.Events.PAUSE, function () {
         scIsPlaying = false;
@@ -1349,22 +1363,25 @@
     }
 
     const wantSrc = activeEmbedSrc || makeSoundCloudEmbedSrc(activeUrl);
-    // CRITICAL: scFrame stays PERMANENTLY inside #scDockBody and is NEVER moved across tabs -> ZERO reload!
-    if (!scFrame) {
+    // CRITICAL: Chỉ tạo mới iframe khi ĐỔI BÀI/PLAYLIST (KHÔNG bao giờ đụng khi chuyển tab!) để SoundCloud Widget API luôn đồng bộ đúng bài đang phát!
+    if (!scFrame || scLoadedSrc !== wantSrc) {
       scFrame = document.createElement('iframe');
       scFrame.allow = 'autoplay; encrypted-media';
       scFrame.scrolling = 'no';
       scFrame.frameBorder = 'no';
       scFrame.title = 'SoundCloud Player';
+      scFrame.src = wantSrc;
       dockBody.innerHTML = '';
       dockBody.appendChild(scFrame);
-    }
-    if (scLoadedSrc !== wantSrc) {
-      scFrame.src = wantSrc;
       scLoadedSrc = wantSrc;
+      scWidget = null;
       scIsPlaying = false;
-      scNowTrack = '';
+      scNowTrack = S.soundcloud.activeLabel || labelFromSCUrl(activeUrl);
+      scNowSoundObj = null;
+      scWidgetSounds = [];
+      scWidgetSoundIdx = -1;
       bindScWidget();
+      updateScTransportUI();
     }
 
     dockLabel.textContent = S.soundcloud.activeLabel || labelFromSCUrl(activeUrl);
@@ -2256,10 +2273,9 @@
 
     const head = '<div class="card" style="margin-bottom:14px">' +
       '<div class="row wrap" style="gap:8px;margin-bottom:10px">' +
-        '<div><div class="kicker">Kho Đề Cũ &amp; Luyện Thi' + (totalCoursesLoaded ? ' · ' + totalCoursesLoaded + ' môn đã nạp' : '') + '</div><h2 style="margin:2px 0 0">Đề thi các môn</h2></div>' +
+        '<div><div class="kicker">Kho Đề Cũ &amp; Luyện Thi' + (totalCoursesLoaded ? ' · ' + totalCoursesLoaded + ' môn sẵn sàng' : '') + '</div><h2 style="margin:2px 0 0">Đề thi các môn</h2></div>' +
         '<span class="spacer"></span>' +
-        (questions.length ? '<button type="button" class="btn sm" data-act="examPrintSubj">🖨️ Bản in / PDF</button>' : '') +
-        '<button type="button" class="btn sm primary" data-act="openExamImport">📥 Nhập tất cả môn (.json)</button>' +
+        (questions.length ? '<button type="button" class="btn sm primary" data-act="examPrintSubj">🖨️ Bản in / PDF</button>' : '') +
       '</div>' +
       '<div class="row wrap" style="gap:6px">' + corePills + pinnedPills + toggleMoreBtn + '</div>' +
       extraDrawerHtml +
@@ -2278,8 +2294,7 @@
     if (!questions.length) {
       return head + '<div class="card empty" style="padding:32px 18px">' +
         '<div style="font-size:17px;font-weight:700;margin-bottom:6px">Môn ' + esc(examCourseName(examSubj)) + ' chưa có dữ liệu đề thi</div>' +
-        '<div class="small muted" style="max-width:520px;margin:0 auto 14px">Bấm nút <b>📥 Nhập tất cả môn (.json)</b> để kéo trọn bộ ~50 môn từ trang dodangchien.id.vn lên Cloud (có nút mở rộng / ẩn bớt cực gọn)!</div>' +
-        '<button type="button" class="btn primary" data-act="openExamImport">📥 Kéo toàn bộ các môn từ Đề Cũ</button>' +
+        '<div class="small muted" style="max-width:520px;margin:0 auto">Chọn môn khác ở thanh phía trên hoặc bấm nút <b>+ môn khác ▾</b> để mở trọn bộ 51 môn từ kho Đề Cũ nhé!</div>' +
       '</div>';
     }
 
@@ -3729,7 +3744,7 @@
           '<div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(pl.name) + '</div>' +
           '<div class="small muted" style="font-size:11px">' + (scQueue.playlistId === pl.id ? '● Đang phát' : 'Bấm để phát') + ' · ' + tracks.length + ' bài</div>' +
         '</div>' +
-        '<button type="button" class="btn sm ghost danger" data-act="scDelPlaylist" data-id="' + esc(pl.id) + '" onclick="event.stopPropagation()" title="Xóa playlist" style="padding:4px 6px">✕</button>' +
+        '<button type="button" class="btn sm ghost danger" data-act="scDelPlaylist" data-id="' + esc(pl.id) + '" title="Xóa playlist" style="padding:4px 6px">✕</button>' +
       '</div>';
     }).join('');
 
@@ -3741,7 +3756,7 @@
           '<div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(item.label) + '</div>' +
           '<div class="small muted" style="font-size:11px">' + (item.url === sc.activeUrl && !scError ? '● Đang phát' : 'Bấm để phát') + '</div>' +
         '</div>' +
-        '<button type="button" class="btn sm ghost danger" data-act="scDel" data-idx="' + idx + '" onclick="event.stopPropagation()" title="Xóa playlist" style="padding:4px 6px">✕</button>' +
+        '<button type="button" class="btn sm ghost danger" data-act="scDel" data-idx="' + idx + '" title="Xóa playlist" style="padding:4px 6px">✕</button>' +
       '</div>';
     }).join('');
 
@@ -5659,6 +5674,26 @@
         break;
       }
       case 'scToggleLikeCurrent': {
+        if (scWidget) {
+          try {
+            scWidget.getCurrentSound(function (snd) {
+              if (snd && snd.title) {
+                const liveObj = {
+                  title: snd.title,
+                  artist: (snd.user && snd.user.username) ? snd.user.username : 'SoundCloud',
+                  url: snd.permalink_url || (S && S.soundcloud && S.soundcloud.activeUrl) || '',
+                  thumb: (snd.artwork_url || (snd.user && snd.user.avatar_url) || '').replace('-large', '-t200x200')
+                };
+                scNowTrack = liveObj.title + ' — ' + liveObj.artist;
+                scNowSoundObj = liveObj;
+                toggleLikeTrack(liveObj);
+              } else {
+                toggleLikeTrack(currentPlayingTrackObj());
+              }
+            });
+            break;
+          } catch (e) {}
+        }
         toggleLikeTrack(currentPlayingTrackObj());
         break;
       }
@@ -5745,12 +5780,12 @@
       }
       case 'scDelPlaylist': {
         ensureSoundCloudState();
-        if (confirm('Xóa playlist này?')) {
-          S.soundcloud.playlists = (S.soundcloud.playlists || []).filter(function (p) { return p.id !== ds.id; });
-          if (scOpenPlId === ds.id) scOpenPlId = null;
-          if (scQueue.playlistId === ds.id) scQueue = { playlistId: null, idx: -1 };
-          save(); render();
-        }
+        const targetPl = (S.soundcloud.playlists || []).filter(function (p) { return p.id === ds.id; })[0];
+        S.soundcloud.playlists = (S.soundcloud.playlists || []).filter(function (p) { return p.id !== ds.id; });
+        if (scOpenPlId === ds.id) scOpenPlId = null;
+        if (scQueue.playlistId === ds.id) scQueue = { playlistId: null, idx: -1 };
+        save(); render();
+        toast('Đã xóa playlist' + (targetPl ? ' "' + targetPl.name + '"' : '') + '!');
         break;
       }
       case 'scSyncProfileSets': {
@@ -5887,9 +5922,24 @@
       case 'openNoteAlarmMode': noteViewMode = 'alarms'; render(); break;
       case 'scAddCurrentToAlarm': {
         ensureSoundCloudState();
-        const sc = S.soundcloud;
-        if (!sc.activeUrl) { toast('Hãy phát một bài nhạc trên SoundCloud trước nhé!'); break; }
-        addTrackToAlarmList({ title: scNowTrack || sc.activeLabel || 'SoundCloud', artist: 'SoundCloud', url: sc.activeUrl, thumb: '' });
+        if (scWidget) {
+          try {
+            scWidget.getCurrentSound(function (snd) {
+              if (snd && snd.title) {
+                addTrackToAlarmList({
+                  title: snd.title,
+                  artist: (snd.user && snd.user.username) ? snd.user.username : 'SoundCloud',
+                  url: snd.permalink_url || (S && S.soundcloud && S.soundcloud.activeUrl) || '',
+                  thumb: (snd.artwork_url || (snd.user && snd.user.avatar_url) || '').replace('-large', '-t200x200')
+                });
+              } else {
+                addTrackToAlarmList(currentPlayingTrackObj());
+              }
+            });
+            break;
+          } catch (e) {}
+        }
+        addTrackToAlarmList(currentPlayingTrackObj());
         break;
       }
       case 'scAddSearchToAlarm': {

@@ -666,7 +666,7 @@ export default {
     if (req.method === 'GET') {
       if (path === '/api/bootstrap') {
         const [{ results: kvRows }, { results: docRows }] = await Promise.all([
-          env.DB.prepare('SELECT key, value, updated_at FROM kv_store').all(),
+          env.DB.prepare("SELECT key, value, updated_at FROM kv_store WHERE key NOT LIKE 'exams_%'").all(),
           env.DB.prepare('SELECT name, size, mtime FROM docs_meta ORDER BY name ASC').all(),
         ]);
         const kv = {};
@@ -720,7 +720,7 @@ export default {
         return jsonRes(data);
       }
       if (path === '/api/sync-meta') {
-        const { results } = await env.DB.prepare('SELECT key, updated_at FROM kv_store').all();
+        const { results } = await env.DB.prepare("SELECT key, updated_at FROM kv_store WHERE key NOT LIKE 'exams_%'").all();
         const meta = { state: 0, notes: 0, diary: 0, alarms: 0, timetable: 0, memory: 0, gym: 0 };
         for (const r of (results || [])) if (r.key in meta) meta[r.key] = r.updated_at || 0;
         return jsonRes(meta);
@@ -783,10 +783,19 @@ export default {
         const data = (await kvGet(env, 'exams_' + sid, { docs: [], questions: [] })).data || { docs: [], questions: [] };
         let questions = Array.isArray(data.questions) ? data.questions : [];
         if (data.chunkCount && data.chunkCount > 0) {
+          const prefix = `exams_${sid}_p`;
+          const { results } = await env.DB.prepare('SELECT key, value FROM kv_store WHERE key LIKE ?').bind(prefix + '%').all();
+          const sorted = (results || []).sort((a, b) => {
+            const na = parseInt(String(a.key || '').slice(prefix.length), 10) || 0;
+            const nb = parseInt(String(b.key || '').slice(prefix.length), 10) || 0;
+            return na - nb;
+          });
           const parts = [];
-          for (let ci = 0; ci < data.chunkCount; ci++) {
-            const c = (await kvGet(env, `exams_${sid}_p${ci}`, [])).data;
-            if (Array.isArray(c)) parts.push(...c);
+          for (const r of sorted) {
+            try {
+              const arr = JSON.parse(r.value);
+              if (Array.isArray(arr)) parts.push(...arr);
+            } catch {}
           }
           questions = parts;
         }
