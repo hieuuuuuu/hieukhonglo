@@ -1391,14 +1391,40 @@ textarea { resize: vertical; min-height: 76px; }
 .sc-preset-card:hover { border-color: var(--accent); background: #FFF7F5; }
 .sc-preset-card.on { border-color: var(--accent); background: #FFF1F2; }
 
-/* SoundCloud 50/50 Split Studio (Left: Search w/ Artwork | Right: Playlists & 1-Tap Channels) */
+/* SoundCloud Split Studio (Left: Search w/ Artwork | Right: 2-Column Liked Songs + Unified Playlists) */
 .sc-split-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.38fr);
+  gap: 14px;
   align-items: start;
 }
-@media (max-width: 960px) { .sc-split-grid { grid-template-columns: 1fr; } }
+.sc-right-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 1180px) {
+  .sc-split-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .sc-right-split { grid-template-columns: 1fr; }
+}
+@media (max-width: 960px) {
+  .sc-split-grid { grid-template-columns: 1fr; }
+  .sc-right-split { grid-template-columns: 1fr; }
+}
+.sc-liked-list {
+  display: flex; flex-direction: column; gap: 6px;
+  max-height: 490px; overflow-y: auto; padding-right: 2px;
+}
+.sc-track-drawer {
+  margin-top: 12px; padding: 11px 12px;
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  border-radius: 13px; background: #FFF8F7;
+}
+.sc-track-drawer-list {
+  max-height: 300px; overflow-y: auto; margin-top: 6px;
+}
+.sc-like-btn.liked { color: #DC2626 !important; border-color: rgba(220, 38, 38, 0.35) !important; background: #FFF1F2 !important; }
 .sc-thumb {
   width: 44px; height: 44px; border-radius: 9px;
   object-fit: cover; flex-shrink: 0;
@@ -1409,9 +1435,9 @@ textarea { resize: vertical; min-height: 76px; }
 }
 .sc-channel-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 9px;
-  margin-top: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
 }
 .sc-channel-card {
   display: flex; align-items: center; gap: 10px;
@@ -1890,14 +1916,40 @@ textarea { resize: vertical; min-height: 76px; }
 .sc-preset-card:hover { border-color: var(--accent); background: #FFF7F5; }
 .sc-preset-card.on { border-color: var(--accent); background: #FFF1F2; }
 
-/* SoundCloud 50/50 Split Studio (Left: Search w/ Artwork | Right: Playlists & 1-Tap Channels) */
+/* SoundCloud Split Studio (Left: Search w/ Artwork | Right: 2-Column Liked Songs + Unified Playlists) */
 .sc-split-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.38fr);
+  gap: 14px;
   align-items: start;
 }
-@media (max-width: 960px) { .sc-split-grid { grid-template-columns: 1fr; } }
+.sc-right-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 1180px) {
+  .sc-split-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .sc-right-split { grid-template-columns: 1fr; }
+}
+@media (max-width: 960px) {
+  .sc-split-grid { grid-template-columns: 1fr; }
+  .sc-right-split { grid-template-columns: 1fr; }
+}
+.sc-liked-list {
+  display: flex; flex-direction: column; gap: 6px;
+  max-height: 490px; overflow-y: auto; padding-right: 2px;
+}
+.sc-track-drawer {
+  margin-top: 12px; padding: 11px 12px;
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  border-radius: 13px; background: #FFF8F7;
+}
+.sc-track-drawer-list {
+  max-height: 300px; overflow-y: auto; margin-top: 6px;
+}
+.sc-like-btn.liked { color: #DC2626 !important; border-color: rgba(220, 38, 38, 0.35) !important; background: #FFF1F2 !important; }
 .sc-thumb {
   width: 44px; height: 44px; border-radius: 9px;
   object-fit: cover; flex-shrink: 0;
@@ -1908,9 +1960,9 @@ textarea { resize: vertical; min-height: 76px; }
 }
 .sc-channel-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 9px;
-  margin-top: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
 }
 .sc-channel-card {
   display: flex; align-items: center; gap: 10px;
